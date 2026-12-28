@@ -18,7 +18,7 @@ let drafts = [];     // found but not yet added; survives the app being closed
 let recs = [];       // latest suggestions
 let dismissed = [];  // "Title|Author" the owner said no to
 let ui = { tab: 'library', view: 'shelf', status: 'all', sort: 'author', group: 'shelf', q: '', recLang: '', recSeed: '', recWish: '' };
-let cfg = { key: '', model: claude.MODELS[0][0], goal: 12, lastShelf: '', lastBackup: '' };
+let cfg = { key: '', model: claude.MODELS[0][0], goal: 12, spines: 'large', lastShelf: '', lastBackup: '' };
 let add = { mode: '', busy: '', error: '', info: '', stop: null, abort: null, target: null };
 let openId = null, editing = false, recBusy = false, recError = '', recAbort = null;
 
@@ -46,10 +46,13 @@ const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.codePointAt(0)
 // Once a cover is known, the spine takes its colour.
 const cloth = b => /^#[0-9a-f]{6}$/.test(b.tint || '') ? [b.tint, inkFor(b.tint)] : CLOTH[hash(norm(b.authors?.[0] || b.title)) % CLOTH.length];
 
+const SIZES = { small: ['Small', 1], large: ['Large', 1.6], huge: ['Extra large', 2.1] };
+const sizeOf = () => (SIZES[cfg.spines] || SIZES.large)[1];
+
 function spine(b) {
   const h = hash(b.title || b.id), [c, i] = cloth(b);
-  const w = Math.max(24, Math.min(50, 19 + (b.pages || 200 + h % 160) / 26)), t = 124 + h % 46;
-  const real = safeCover(b.spine), wide = real ? Math.max(20, Math.min(70, t * (b.spineShape || 0.2))) : w;
+  const z = sizeOf(), w = z * Math.max(24, Math.min(50, 19 + (b.pages || 200 + h % 160) / 26)), t = Math.round(z * (124 + h % 46));
+  const real = safeCover(b.spine), wide = real ? Math.max(26, Math.min(70 * z, t * (b.spineShape || 0.2))) : w;
   return `<div class="slot"><button class="spine f${h % 3} ${b.loanTo ? 'lent' : ''} ${b.status === 'reading' ? 'now' : ''} ${real ? 'real' : ''}" style="--w:${wide.toFixed(0)}px;--t:${t}px;--c:${c};--i:${i}" data-act="open" data-id="${esc(b.id)}" aria-label="${esc(b.title)}${b.authors?.[0] ? ' by ' + esc(b.authors[0]) : ''}${b.loanTo ? ', on loan' : ''}">${real ? `<img src="${esc(real)}" alt="">` : `<span>${esc(b.title)}</span>`}</button></div>`;
 }
 const safeCover = u => (/^(https:\/\/|data:image\/)/.test(u || '') ? u : '');
@@ -108,7 +111,7 @@ function drawCase() {
   if (!list.length) { el.innerHTML = `<p class="none">${ui.q ? `Nothing matches "${esc(ui.q)}".` : 'No books here yet.'}</p>`; return; }
   const groups = new Map();
   for (const b of list) { const k = GROUPS[ui.group][1](b); groups.set(k, [...(groups.get(k) || []), b]); }
-  const draw = { shelf: l => `<div class="row">${l.map(spine).join('')}</div>`, list: l => `<div class="list">${l.map(row).join('')}</div>`,
+  const draw = { shelf: l => `<div class="row" style="--z:${sizeOf()}">${l.map(spine).join('')}</div>`, list: l => `<div class="list">${l.map(row).join('')}</div>`,
     covers: l => `<div class="covers">${l.map(b => `<button data-act="open" data-id="${esc(b.id)}">${cover(b)}<b>${esc(b.title)}</b></button>`).join('')}</div>` }[ui.view];
   el.innerHTML = [...groups].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))
     .map(([k, l]) => (k ? `<h2>${esc(k)} <small>${l.length}</small></h2>` : '') + draw(l)).join('');
@@ -212,6 +215,7 @@ function drawSettings() {
   <section class="form"><h2>Move books in or out</h2><p class="soft">Import a CSV from Goodreads, StoryGraph, LibraryThing or this app.</p>
     <div class="btns"><label class="btn">Import CSV<input type="file" id="csv" accept=".csv,.tsv,text/csv,text/plain"></label><button class="btn" data-act="export">Export CSV</button></div>${purgeBox()}</section>
   <section class="form"><h2>Reading goal</h2><label>Books a year<input id="goal" type="number" inputmode="numeric" min="1" max="999" value="${cfg.goal}"></label></section>
+  <section class="form"><h2>Shelf</h2><label>Size of the spines<select id="spines">${options(SIZES, cfg.spines)}</select></label></section>
   ${incomplete().length ? `<section class="form"><h2>Missing details</h2><p class="soft">${count(incomplete().length, 'book')} without a cover, genre, language or year.</p><button class="btn" data-act="fill" ${queue.length ? 'disabled' : ''}>${queue.length ? `Working, ${queue.length} to go` : 'Fill in what can be found'}</button>
     ${!queue.length && uncategorised().length ? `<p class="soft">Claude can look up the ${count(uncategorised().length, 'book')} still without a category, free, in your Claude app${uncategorised().length > ASK ? `, ${ASK} at a time` : ''}. Copy the question, paste it into a new chat, then copy the reply and come back.</p>
     <div class="btns"><button class="btn" data-act="cat-copy">Copy question</button><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a><button class="btn" data-act="cat-paste">Paste reply</button></div>
@@ -609,6 +613,8 @@ function drawBook() {
     ['Readers\' rating', b.votes > 4 ? `${b.stars.toFixed(1)} of 5, from ${b.votes.toLocaleString('en-GB')} on Open Library` : ''], ['ISBN', b.isbn && b.isbn + (isbnRegion(b.isbn) ? ', ' + isbnRegion(b.isbn) : '')], ['Details from', b.source]].filter(x => x[1]);
   sheet.innerHTML = bar('') + `<div class="body"><div class="hero">${cover(b)}<div><h2>${esc(b.title)}</h2>${b.subtitle ? `<p class="soft">${esc(b.subtitle)}</p>` : ''}<p>${esc(authorsText(b))}</p><label class="link">Use my own cover photo<input type="file" id="cover-now" accept="image/*"></label></div></div>
     ${tags.length ? `<div class="tags">${tags.map(t => `<button data-act="tag" data-v="${esc(t)}" aria-label="Show my books tagged ${esc(t)}">${esc(t)}</button>`).join('')}</div>` : b._state === 'wait' ? '<p class="soft">Finding genre and language…</p>' : ''}
+    <div class="two"><label>Fiction or not<select id="set-kind">${['', 'Fiction', 'Non-fiction'].map(k => `<option value="${k}" ${k === (b.kind || '') ? 'selected' : ''}>${k || 'Not set'}</option>`).join('')}</select></label>
+    <label>Main genre<select id="set-genre">${[...new Set(['', b.genres?.[0] || '', ...[...GENRE_NAMES].sort()])].map(g => `<option ${g === (b.genres?.[0] || '') ? 'selected' : ''} value="${esc(g)}">${esc(g || 'Not set')}</option>`).join('')}</select></label></div>
     <div class="pills">${Object.entries(STATUS).map(([k, l]) => `<button data-act="set-status" data-v="${k}" aria-pressed="${b.status === k}">${l}</button>`).join('')}</div>
     <div class="stars" role="group" aria-label="Your rating">${[1, 2, 3, 4, 5].map(n => `<button data-act="rate" data-v="${n}" class="${n <= b.rating ? 'on' : ''}" aria-label="${n} of 5" aria-pressed="${n === b.rating}">★</button>`).join('')}</div>
     ${b.description ? `<p>${esc(b.description.replace(/<[^>]*>/g, ' ').slice(0, 700))}</p>` : ''}
@@ -619,7 +625,7 @@ function drawBook() {
     ${b.owned === false && b.status !== 'wishlist' ? '<p class="note">You read this but do not own it.</p><button class="btn" data-act="own">I own this book</button>' : ''}
     ${isOwned(b) ? `<label>Shelf<input data-field="shelf" list="shelves" value="${esc(b.shelf)}" placeholder="Living room, top"></label><datalist id="shelves">${shelfNames().map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : ''}
     <label>Notes<textarea data-field="notes">${esc(b.notes)}</textarea></label>
-    ${isOwned(b) ? `<section class="form"><h3>Spine on the shelf</h3><div class="spine-row">${spine(b).replace('data-act="open"', 'disabled')}<div class="btns"><label class="btn">${b.spine ? 'New spine photo' : 'Use a spine photo'}<input type="file" id="spine-pic" accept="image/*"></label>${hasPhoto() ? '<button class="btn" data-act="spine-last">Cut from last photo</button>' : ''}${b.spine ? '<button class="btn" data-act="spine-none">Use drawn spine</button>' : ''}</div></div><small>One photo of a whole shelf can be used for each book on it.</small></section>` : ''}
+    ${isOwned(b) ? `<section class="form"><h3>Spine on the shelf</h3><div class="spine-row"><div style="--z:${sizeOf()}">${spine(b).replace('data-act="open"', 'disabled')}</div><div class="btns"><label class="btn">${b.spine ? 'New spine photo' : 'Use a spine photo'}<input type="file" id="spine-pic" accept="image/*"></label>${hasPhoto() ? '<button class="btn" data-act="spine-last">Cut from last photo</button>' : ''}${b.spine ? '<button class="btn" data-act="spine-none">Use drawn spine</button>' : ''}</div></div><small>One photo of a whole shelf can be used for each book on it.</small></section>` : ''}
     <div class="btns"><button class="btn go" data-act="like-this">Find similar books</button><button class="btn" data-act="edit">Edit details</button>${isOwned(b) ? '<button class="btn" data-act="own">I do not own this</button>' : ''}<button class="btn" data-act="delete">Remove</button></div>
     ${isOwned(b) ? `<details class="extra" ${b.loanTo ? 'open' : ''}><summary>Lend this book</summary><div class="two"><label>Lent to<input data-field="loanTo" value="${esc(b.loanTo)}" placeholder="Nobody"></label><label>Since<input data-field="loanDate" type="date" value="${esc(b.loanDate)}"></label></div></details>` : ''}</div>`;
 }
@@ -826,6 +832,13 @@ document.addEventListener('change', async e => {
   }
   else if (t.id === 'to-status') add.status = t.value;
   else if (t.id === 'group' || t.id === 'sort' || t.id === 'recLang' || t.id === 'recSeed') { ui[t.id] = t.value; saveUI(); if (ui.tab === 'library') drawCase(); }
+  else if (t.id === 'spines') { cfg.spines = t.value; saveCfg(); }
+  else if (t.id === 'set-kind' || t.id === 'set-genre') {
+    const b = books.find(x => x.id === openId);
+    if (t.id === 'set-kind') await save(b, { kind: t.value });
+    else { const genres = [t.value, ...(b.genres || []).slice(1)].filter((g, i, l) => g && l.indexOf(g) === i); await save(b, { genres, kind: kindOf(genres.slice(0, 1)) || b.kind }); }
+    t.blur(); drawBook();
+  }
   else if (t.id === 'goal') { cfg.goal = Math.max(1, Number(t.value) || 12); saveCfg(); }
   else if (files?.length) {
     t.value = '';
