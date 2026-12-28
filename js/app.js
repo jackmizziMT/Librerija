@@ -5,7 +5,7 @@ import { booksFromCSV, booksToCSV, booksFromText } from './csv.js';
 import { lookupIsbn, searchBooks, matchTitle, editionByIsbn, describe, kindOf, GENRE_NAMES, similarBooks, bookLinks } from './sources.js';
 import { maltaMatch, maltaSearch } from './malta.js';
 import { coverFromPhoto, isbnFromPhoto, shelfTiles, startScanner } from './camera.js';
-import { colourOf, inkFor, startCrop, turnPhoto, cutSpine, hasPhoto, keepPhoto, photoThumb, cutBox, canRead } from './spine.js';
+import { colourOf, inkFor, startCrop, turnPhoto, cutSpine, hasPhoto, keepPhoto, photoThumb, cutCorners, canRead } from './spine.js';
 import { APP_VERSION, RELEASES } from './version.js';
 import * as claude from './claude.js';
 
@@ -442,7 +442,7 @@ function drawAdd() {
     photo: cfg.key ? `<p>Stand close, hold the phone level and fit about 10 to 40 books in each photo. Good light helps.</p>
         <div class="btns"><label class="btn go">Take a photo<input type="file" id="shelf-cam" accept="image/*" capture="environment"></label><label class="btn">Choose photos<input type="file" id="shelf-pics" accept="image/*" multiple></label></div>`
       : `<p>Your Claude app reads the photo and this app adds the books. It is free with your normal Claude account.</p>
-        <ol class="steps"><li><div><b>Take the photo, then choose it here</b><p>Use the iPhone camera. A close-up of 1 to 10 spines lets the app cut out each real spine; a whole shelf of up to 40 is fine for just adding books.</p><label class="btn go">${hasPhoto() ? 'Choose another photo' : 'Choose the photo'}<input type="file" id="spines-pic" accept="image/*"></label>${hasPhoto() ? `<img class="thumb" src="${photoThumb()}" alt="The chosen photo">` : ''}</div></li>
+        <ol class="steps"><li><div><b>Take the photo, then choose it here</b><p>Use the iPhone camera. A close-up of 1 to 10 spines, standing or stacked, lets the app cut out each real spine; a whole shelf of up to 40 is fine for just adding books.</p><label class="btn go">${hasPhoto() ? 'Choose another photo' : 'Choose the photo'}<input type="file" id="spines-pic" accept="image/*"></label>${hasPhoto() ? `<img class="thumb" src="${photoThumb()}" alt="The chosen photo">` : ''}</div></li>
         <li><div><b>Copy the instructions</b><p>They tell Claude how to list your books and where each spine is.</p><button class="btn go" data-act="copy-prompt">Copy instructions</button></div></li>
         <li><div><b>Send both to Claude</b><p>Start a new chat, attach the same photo, paste the instructions and send.</p><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a></div></li>
         <li><div><b>Bring the reply back</b><p>Copy Claude's whole reply, return here and tap Paste.</p><button class="btn go" data-act="paste-reply">Paste reply</button>
@@ -554,7 +554,7 @@ async function commitDrafts() {
   const status = $('#to-status')?.value || 'unread', chosen = drafts.filter(d => d._keep && d.title);
   const made = [], merged = new Map(), waiting = [];
   for (const d of chosen) {
-    const { _keep, _state, _dup, _merge, _sure, _result, _group, _as, _box, ...b } = d, mine = _merge && store.findDuplicate(books, d);
+    const { _keep, _state, _dup, _merge, _sure, _result, _group, _as, _corners, ...b } = d, mine = _merge && store.findDuplicate(books, d);
     if (mine) {
       if (!merged.has(mine)) merged.set(mine, structuredClone(mine));
       mergeInto(mine, b, status, cfg.lastShelf, _as); mine.updatedAt = new Date().toISOString();
@@ -627,7 +627,7 @@ function drawBook() {
 async function openCrop(file) {
   const b = books.find(x => x.id === openId);
   editing = true;
-  sheet.innerHTML = bar('Cut out the spine') + `<div class="body"><p>Drag the frame over the spine of ${esc(b.title)} and pull its corners to the edges. Tap the photo to bring the frame there.</p><div id="crop"></div>
+  sheet.innerHTML = bar('Cut out the spine') + `<div class="body"><p>Tap the spine of ${esc(b.title)} to bring the frame there, then pull each yellow dot to a corner of the spine. It can lean or lie flat.</p><div id="crop"></div>
     <div class="btns"><button class="btn go" data-act="spine-save">Use this spine</button><button class="btn" data-act="spine-turn">Turn photo</button><button class="btn" data-act="spine-back">Cancel</button></div></div>`;
   sheet.scrollTop = 0;
   try { await startCrop($('#crop'), file); } catch { ACT['spine-back'](); toast('That photo could not be opened.'); }
@@ -717,10 +717,10 @@ const ACT = {
     $('#paste').value = ''; add.error = ''; add.info = `Read ${count(list.length, 'book')}.`;
     if (add.mode === 'photo' && await havePhoto()) {
       let cut = 0;
-      for (const b of list) { const got = b.sure !== false && cutBox(b._box); if (got) { Object.assign(b, got); cut++; } }
+      for (const b of list) { const got = b.sure !== false && cutCorners(b._corners); if (got) { Object.assign(b, got); cut++; } }
       if (cut) add.info += ` Cut out ${count(cut, 'spine')}. Check each picture shows the right book.`;
     }
-    for (const b of list) delete b._box;
+    for (const b of list) delete b._corners;
     drawMsg(); addDrafts(list);
     $('#add-msg').scrollIntoView({ block: 'start' });
   },
@@ -752,7 +752,7 @@ const ACT = {
   'spine-back': () => { editing = false; drawBook(); },
   'spine-save': async () => {
     const cut = cutSpine();
-    if (!cut) return toast('The spine is lying down. Turn the photo first.');
+    if (!cut) return toast('The corners are crossed or too close together. Move them to the corners of the spine.');
     await save(books.find(x => x.id === openId), cut); editing = false; drawBook(); toast('Spine changed');
   },
   'spine-none': async () => { await save(books.find(x => x.id === openId), { spine: '' }); drawBook(); },

@@ -7,7 +7,7 @@ import { plainName, langCode, titleMatch, authorMatch, yearOf } from '../js/text
 import { booksFromCSV, booksToCSV, booksFromText } from '../js/csv.js';
 import { findDuplicate, makeBook } from '../js/store.js';
 import { genresFrom, kindOf } from '../js/sources.js';
-import { inkFor, mainColour, snap } from '../js/spine.js';
+import { inkFor, mainColour, bestLine, mapper } from '../js/spine.js';
 import fs from 'node:fs';
 import { APP_VERSION } from '../js/version.js';
 import { tileBoxes } from '../js/camera.js';
@@ -106,9 +106,13 @@ test('spine colour: vivid beats paper, lettering stays readable', () => {
   assert.equal(mainColour(px(9, [255, 255, 255])), '#ffffff');
   assert.equal(inkFor('#c8141e'), '#fff'); assert.equal(inkFor('#ffd23f'), '#1b0f20');
 });
-test('an edge snaps to the line beside it, not to a far one', () => {
-  const e = new Array(50).fill(1); e[22] = 90; e[40] = 200;
-  assert.equal(snap(e, 20, 5), 22);
+test('a slanted edge is followed, a far one is not', () => {
+  const e = Array.from({ length: 20 }, (_, y) => Array.from({ length: 60 }, (_, x) => (x === Math.round(20 + 4 * (y + 0.5) / 20) ? 70 : x === 45 ? 200 : 1)));
+  assert.deepEqual(bestLine(e, 22, 6), [20, 24]);
+});
+test('corners map to corners', () => {
+  const q = [[10, 5], [90, 12], [95, 200], [4, 190]], at = mapper(q);
+  [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([u, v], i) => at(u, v).forEach((n, k) => assert.ok(Math.abs(n - q[i][k]) < 1e-6)));
 });
 test('release: the offline copy has the same version and every file', () => {
   const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');

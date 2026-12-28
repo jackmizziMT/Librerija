@@ -80,8 +80,9 @@ export async function readShelf(cfg, tiles, signal) {
 
 /** For people without a key: paste this into the Claude app with the photo, then paste the reply back. */
 export const PASTE_PROMPT = `The attached photo shows my bookshelf. ${SHELF_RULES}
-For each book also give box: the edges of its spine as [left, top, right, bottom], in thousandths of the photo's width and height, measured from the top left corner. Make the box fit that one spine tightly.
-Reply with only JSON in this shape: {"books":[{"title":"","author":"","language":"en","confidence":"high","box":[120,40,185,960]}]}`;
+Books lying in a stack count too; list them from top to bottom.
+For each book also give corners: the four corners of its spine as they appear in the photo, clockwise from the top left one, each as [x, y] in thousandths of the photo's width and height, measured from the photo's top left. Follow the real corners when a book leans or lies at an angle, and leave out the front cover and the pages.
+Reply with only JSON in this shape: {"books":[{"title":"","author":"","language":"en","confidence":"high","corners":[[120,40],[185,42],[188,960],[123,958]]}]}`;
 
 /** Asks the free Claude app to look up categories the book databases do not have. */
 export const categoryPrompt = (books, genres) => `Search the web (Goodreads, StoryGraph, publishers, national libraries) and categorise these ${books.length} books of mine.

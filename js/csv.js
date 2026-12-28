@@ -80,7 +80,7 @@ export function booksFromText(text) {
       if (Array.isArray(list)) {
         return list.filter(x => x?.title).map(x => ({
           title: String(x.title), authors: [].concat(x.authors || x.author || []).filter(Boolean).map(String),
-          language: langCode(x.language), isbn: toIsbn13(x.isbn) || '', sure: x.confidence !== 'low', _box: x.box, source: 'Pasted list',
+          language: langCode(x.language), isbn: toIsbn13(x.isbn) || '', sure: x.confidence !== 'low', _corners: x.corners || x.box, source: 'Pasted list',
         }));
       }
     } catch { /* not JSON: read it as lines */ }
