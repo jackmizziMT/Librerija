@@ -32,6 +32,9 @@ export function booksFromCSV(text) {
     const get = (...names) => { for (const n of names) { const i = keys.indexOf(n); if (i >= 0 && r[i]?.trim()) return r[i].trim(); } return ''; };
     const authors = [get('author', 'authors', 'primary author'), ...get('additional authors').split(',')].flatMap(a =>
       a.includes(';') ? a.split(';') : [a]).map(plainName).filter(Boolean);
+    const raw = get('exclusive shelf', 'read status', 'status').toLowerCase(), copies = get('owned copies', 'owned?').toLowerCase();
+    // Goodreads writes 0 owned copies for everyone who never filled it in, so 0 means "not known" and the app asks.
+    const group = !raw || raw === 'wishlist' || Number(copies) > 0 || copies === 'yes' ? '' : raw === 'to-read' ? 'want' : 'had';
     const date = get('date read', 'last date read', 'finished').replace(/\//g, '-');
     return {
       title: get('title'), authors, isbn: toIsbn13(get('isbn13', 'isbn/uid', 'isbn', 'isbns')) || '',
@@ -39,10 +42,10 @@ export function booksFromCSV(text) {
       pages: parseInt(get('number of pages', 'pages', 'page count'), 10) || null,
       language: langCode(get('language', 'languages')),
       genres: get('genres', 'tags').split(/[,;]/).map(s => s.trim()).filter(Boolean).slice(0, 5),
-      status: STATUS[get('exclusive shelf', 'read status', 'status').toLowerCase()] || 'unread',
+      status: STATUS[raw] || 'unread',
       rating: Math.round(Number(get('my rating', 'star rating', 'rating')) || 0),
       shelf: get('shelf', 'location'), notes: get('private notes', 'notes', 'my review'),
-      loanTo: get('loaned to'), loanDate: get('loan date'), finishedAt: /^\d{4}-\d\d-\d\d$/.test(date) ? date : '', source: 'Import',
+      loanTo: get('loaned to'), loanDate: get('loan date'), _group: group, _as: { want: 'wish', had: 'away' }[group] || '', finishedAt: /^\d{4}-\d\d-\d\d$/.test(date) ? date : '', source: 'Import',
     };
   }).filter(b => b.title);
 }
@@ -56,7 +59,7 @@ export function booksToCSV(books) {
   const back = { reading: 'currently-reading', unread: 'to-read' };
   const cols = [['Title', b => b.title], ['Author', b => b.authors?.[0]], ['Additional Authors', b => b.authors?.slice(1).join(', ')],
     ['ISBN13', b => b.isbn], ['My Rating', b => b.rating || ''], ['Publisher', b => b.publisher], ['Number of Pages', b => b.pages],
-    ['Year Published', b => b.year], ['Date Read', b => b.finishedAt], ['Exclusive Shelf', b => back[b.status] || b.status],
+    ['Year Published', b => b.year], ['Date Read', b => b.finishedAt], ['Owned Copies', b => (b.status === 'wishlist' || b.owned === false ? 0 : 1)], ['Exclusive Shelf', b => back[b.status] || b.status],
     ['Language', b => b.language], ['Genres', b => b.genres?.join('; ')], ['Shelf', b => b.shelf], ['Loaned To', b => b.loanTo],
     ['Loan Date', b => b.loanDate], ['Private Notes', b => b.notes]];
   return '\uFEFF' + [cols.map(c => c[0]), ...books.map(b => cols.map(c => c[1](b)))].map(r => r.map(q).join(',')).join('\r\n');

@@ -47,6 +47,13 @@ test('CSV: our export reads back', () => {
   const [b] = booksFromCSV(booksToCSV([src]));
   for (const k of ['title', 'authors', 'isbn', 'status', 'language', 'shelf', 'genres', 'loanTo']) assert.deepEqual(b[k], src[k], k);
 });
+test('CSV: tells owned, read and wanted books apart', () => {
+  const l = booksFromCSV('Title,Exclusive Shelf,Owned Copies\nA,read,0\nB,to-read,0\nC,read,1\nD,gave-up,0\n');
+  assert.deepEqual(l.map(b => [b._group, b._as]), [['had', 'away'], ['want', 'wish'], ['', ''], ['had', 'away']]);
+  assert.equal(booksFromCSV('Title,Author\nE,Someone\n')[0]._group, '');
+  const out = booksFromCSV(booksToCSV([makeBook({ title: 'Mine' }), makeBook({ title: 'Borrowed', status: 'read', owned: false })]));
+  assert.deepEqual(out.map(b => b._as), ['', 'away']);
+});
 test('pasted lists: JSON inside a reply, and plain lines', () => {
   const [a] = booksFromText('Here you go:\n```json\n{"books":[{"title":"Emma","author":"Jane Austen","language":"en","confidence":"low"}]}\n```');
   assert.equal(a.title, 'Emma'); assert.equal(a.sure, false);

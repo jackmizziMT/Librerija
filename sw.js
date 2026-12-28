@@ -1,5 +1,5 @@
 // Opens the app without a connection. Bump VERSION whenever a listed file changes.
-const VERSION = 'library-2';
+const VERSION = 'library-3';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css', 'js/app.js', 'js/isbn.js', 'js/text.js', 'js/store.js', 'js/csv.js',
   'js/sources.js', 'js/claude.js', 'js/camera.js', 'js/malta.js', 'data/malta.tsv', 'vendor/anthropic.js', 'vendor/zxing.min.js', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'fonts/schibsted-grotesk-latin-wght-normal.woff2', 'fonts/schibsted-grotesk-latin-ext-wght-normal.woff2',

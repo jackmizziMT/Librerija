@@ -26,6 +26,7 @@ async function tx(store, mode, fn) {
 export const loadBooks = () => tx('books', 'readonly', s => s.getAll());
 export const putBooks = list => tx('books', 'readwrite', s => { list.forEach(b => s.put(b)); });
 export const removeBook = id => tx('books', 'readwrite', s => { s.delete(id); });
+export const removeBooks = ids => tx('books', 'readwrite', s => { ids.forEach(id => s.delete(id)); });
 export const clearBooks = () => tx('books', 'readwrite', s => { s.clear(); });
 export const getKV = key => tx('kv', 'readonly', s => s.get(key));
 export const setKV = (key, value) => tx('kv', 'readwrite', s => { s.put(value, key); });
