@@ -5,6 +5,8 @@ import { booksFromCSV, booksToCSV, booksFromText } from './csv.js';
 import { lookupIsbn, searchBooks, matchTitle, editionByIsbn, describe, kindOf, GENRE_NAMES, similarBooks, bookLinks } from './sources.js';
 import { maltaMatch, maltaSearch } from './malta.js';
 import { coverFromPhoto, isbnFromPhoto, shelfTiles, startScanner } from './camera.js';
+import { colourOf, inkFor, startCrop, turnPhoto, cutSpine, hasPhoto, keepPhoto, photoThumb, cutBox, canRead } from './spine.js';
+import { APP_VERSION, RELEASES } from './version.js';
 import * as claude from './claude.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -41,12 +43,14 @@ const CLOTH = [['#e0401f', '#fff'], ['#ffd23f', '#3a1f00'], ['#2f9fd0', '#04202e
   ['#b5264c', '#fff'], ['#f08a24', '#2e1400'], ['#7a5cc7', '#fff'], ['#c9dced', '#13283b'], ['#14323f', '#ffd9a0'], ['#8f3b2e', '#ffe9d2'], ['#d9c24a', '#2f2800'], ['#5b86c9', '#fff']];
 const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; };
 // Same author, same cloth, so sets stand together as they do on a real shelf.
-const cloth = b => CLOTH[hash(norm(b.authors?.[0] || b.title)) % CLOTH.length];
+// Once a cover is known, the spine takes its colour.
+const cloth = b => /^#[0-9a-f]{6}$/.test(b.tint || '') ? [b.tint, inkFor(b.tint)] : CLOTH[hash(norm(b.authors?.[0] || b.title)) % CLOTH.length];
 
 function spine(b) {
   const h = hash(b.title || b.id), [c, i] = cloth(b);
   const w = Math.max(24, Math.min(50, 19 + (b.pages || 200 + h % 160) / 26)), t = 124 + h % 46;
-  return `<div class="slot"><button class="spine f${h % 3} ${b.loanTo ? 'lent' : ''} ${b.status === 'reading' ? 'now' : ''}" style="--w:${w.toFixed(0)}px;--t:${t}px;--c:${c};--i:${i}" data-act="open" data-id="${esc(b.id)}" aria-label="${esc(b.title)}${b.authors?.[0] ? ' by ' + esc(b.authors[0]) : ''}${b.loanTo ? ', on loan' : ''}"><span>${esc(b.title)}</span></button></div>`;
+  const real = safeCover(b.spine), wide = real ? Math.max(20, Math.min(70, t * (b.spineShape || 0.2))) : w;
+  return `<div class="slot"><button class="spine f${h % 3} ${b.loanTo ? 'lent' : ''} ${b.status === 'reading' ? 'now' : ''} ${real ? 'real' : ''}" style="--w:${wide.toFixed(0)}px;--t:${t}px;--c:${c};--i:${i}" data-act="open" data-id="${esc(b.id)}" aria-label="${esc(b.title)}${b.authors?.[0] ? ' by ' + esc(b.authors[0]) : ''}${b.loanTo ? ', on loan' : ''}">${real ? `<img src="${esc(real)}" alt="">` : `<span>${esc(b.title)}</span>`}</button></div>`;
 }
 const safeCover = u => (/^(https:\/\/|data:image\/)/.test(u || '') ? u : '');
 function cover(b) {
@@ -115,7 +119,7 @@ const options = (map, v) => Object.entries(map).map(([k, [l]]) => `<option value
 
 function drawLibrary() {
   const out = books.filter(b => b.loanTo).length;
-  main.innerHTML = `<header class="head"><div><h1>My library</h1><p>${count(owned().length, 'book')}${out ? `, ${out} on loan` : ''}</p>
+  main.innerHTML = `<header class="head"><div><h1>Librerija ta' Jack</h1><p>${count(owned().length, 'book')}${out ? `, ${out} on loan` : ''}</p>
     ${books.length ? `<div class="search"><input id="q" type="search" placeholder="Title, author, ISBN, note" aria-label="Search your books" value="${esc(ui.q)}" autocomplete="off"></div>
     <div class="chips">${FILTERS.filter(([k]) => ui.status === k || (k === 'away' ? books.some(b => b.owned === false) : k !== 'loan' || out)).map(([k, l]) => `<button data-act="status" data-v="${k}" aria-pressed="${ui.status === k}">${l}</button>`).join('')}</div>` : ''}</div></header>
     ${books.length ? `<div class="tools"><select id="group" aria-label="Group">${options(GROUPS, ui.group)}</select><select id="sort" aria-label="Sort">${options(SORTS, ui.sort)}</select>
@@ -217,7 +221,9 @@ function drawSettings() {
     <label>API key<input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…" value="${esc(cfg.key)}"></label>
     <label>Model<select id="model">${claude.MODELS.map(([id, l]) => `<option value="${id}" ${id === cfg.model ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     <div class="btns"><button class="btn go" data-act="key-save">Save and test</button>${cfg.key ? '<button class="btn" data-act="key-forget">Remove key</button>' : ''}</div>${keyMsg ? `<p role="status">${esc(keyMsg)}</p>` : ''}
-    <small>The key stays on this phone and is sent only to Anthropic. It is not included in backups.</small></section></details></div>`;
+    <small>The key stays on this phone and is sent only to Anthropic. It is not included in backups.</small></section></details>
+  <section><h2>Version ${APP_VERSION}</h2>${RELEASES.map(([v, day, list], i) => `<div class="release"><b>${i ? v : 'New in ' + v}</b> <small>${day}</small><ul>${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`).join('')}
+    <button class="btn" data-act="update">Check for an update</button></section></div>`;
 }
 
 const PAGES = { library: drawLibrary, discover: drawDiscover, stats: drawStats, settings: drawSettings };
@@ -231,8 +237,9 @@ function drawIf(tab) { if (ui.tab === tab && !typing(main)) draw(); }
 
 // ---------- toast ----------
 let toastT;
+const toastEl = $('#toast'); // held here because redrawing a sheet drops whatever is inside it
 function toast(text, label, fn) {
-  const t = $('#toast');
+  const t = toastEl;
   t.innerHTML = `<span>${esc(text)}</span>${label ? `<button>${esc(label)}</button>` : ''}`;
   // Inside an open sheet, otherwise the sheet would cover it.
   (sheet.open ? sheet : document.body).append(t);
@@ -240,6 +247,25 @@ function toast(text, label, fn) {
   if (label) $('button', t).onclick = () => { t.hidden = true; fn(); };
   clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, label ? 8000 : 4000);
 }
+
+// ---------- spine colours ----------
+const coverKey = b => b.cover.length + b.cover.slice(-40);
+let tinting = false;
+async function tintSpines() {
+  if (tinting) return;
+  tinting = true;
+  const todo = () => books.find(b => canRead(b.cover) && b.tintFor !== coverKey(b) && !tried.has(b.id + coverKey(b)));
+  for (let b, n = 1; (b = todo()); n++) {
+    const key = coverKey(b);
+    tried.add(b.id + key);
+    // Some sites do not let an app read their pictures; those books keep the drawn colour.
+    const tint = await colourOf(b.cover).catch(() => null);
+    if (books.includes(b) && coverKey(b) === key && tint !== null) { Object.assign(b, { tint, tintFor: key }); await store.putBooks([b]).catch(() => {}); if (n % 10 === 0) drawIf('library'); }
+  }
+  tinting = false;
+  drawIf('library');
+}
+const tried = new Set(); // asked for during this visit
 
 // ---------- looking up details in the background ----------
 const queue = [];
@@ -302,7 +328,7 @@ async function work() {
       if (drafts.includes(b)) { b._state = state; if (state !== 'ok' && !b.title) b._keep = false; else markDup(b); saveDrafts(); drawDrafts(); }
       else if (books.includes(b)) {
         if (state === 'offline') b._state = 'wait'; else delete b._state;
-        await save(b);
+        await save(b); tintSpines();
         // Redrawing hundreds of spines for every book would make the shelves jump about.
         if (queue.length % 10 === 1 || queue.length < 10) drawIf('library'); else drawProgress();
         if (openId === id && !editing) drawBook();
@@ -342,7 +368,7 @@ function readCategories(text) {
 function markDup(d) {
   const mine = store.findDuplicate(books, d), dup = mine || store.findDuplicate(drafts.slice(0, drafts.indexOf(d)), d);
   // These update the copy already in the app, so they stay ticked.
-  d._merge = !mine ? '' : isImport(d) ? 'You have this. Adds your rating and dates' : isOwned(mine) ? '' : 'On your lists. Moves to your shelves';
+  d._merge = !mine ? '' : isImport(d) ? 'You have this. Adds your rating and dates' : isOwned(mine) ? (d.spine ? 'You have this. Adds its spine' : '') : 'On your lists. Moves to your shelves';
   if (dup && !d._merge && !d._dup) d._keep = false;
   d._dup = !dup || d._merge ? '' : mine ? 'You already have this' : 'Already in this list';
 }
@@ -357,6 +383,8 @@ function mergeInto(b, d, status, shelf, as) {
     if (!b.tags?.length) b.tags = d.tags;
     return;
   }
+  if (d.spine) Object.assign(b, { spine: d.spine, spineShape: d.spineShape });
+  if (isOwned(b)) return;
   // The copy in hand decides the edition; a title read off a spine only fills gaps.
   for (const k of ['isbn', 'publisher', 'year', 'pages', 'language', 'cover']) if (d[k] && (d.isbn || !b[k])) b[k] = d[k];
   fill(b, d);
@@ -401,6 +429,10 @@ function openAdd(mode = '') {
   sheet.scrollTop = 0;
   if (mode === 'scan') liveScan();
 }
+async function havePhoto() {
+  if (!hasPhoto()) { const kept = await store.getKV('photo').catch(() => null); if (kept) await keepPhoto(kept).catch(() => {}); }
+  return hasPhoto();
+}
 function stopAdd() { add.stop?.(); add.stop = null; add.abort?.abort(); add.abort = null; }
 
 function drawAdd() {
@@ -410,9 +442,9 @@ function drawAdd() {
     photo: cfg.key ? `<p>Stand close, hold the phone level and fit about 10 to 40 books in each photo. Good light helps.</p>
         <div class="btns"><label class="btn go">Take a photo<input type="file" id="shelf-cam" accept="image/*" capture="environment"></label><label class="btn">Choose photos<input type="file" id="shelf-pics" accept="image/*" multiple></label></div>`
       : `<p>Your Claude app reads the photo and this app adds the books. It is free with your normal Claude account.</p>
-        <ol class="steps"><li><div><b>Photograph the shelf</b><p>Use the iPhone camera. Stand close, with 10 to 40 books in the picture and good light.</p></div></li>
-        <li><div><b>Copy the instructions</b><p>They tell Claude how to list your books.</p><button class="btn go" data-act="copy-prompt">Copy instructions</button></div></li>
-        <li><div><b>Send both to Claude</b><p>Start a new chat, attach the photo, paste the instructions and send.</p><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a></div></li>
+        <ol class="steps"><li><div><b>Take the photo, then choose it here</b><p>Use the iPhone camera. A close-up of 1 to 10 spines lets the app cut out each real spine; a whole shelf of up to 40 is fine for just adding books.</p><label class="btn go">${hasPhoto() ? 'Choose another photo' : 'Choose the photo'}<input type="file" id="spines-pic" accept="image/*"></label>${hasPhoto() ? `<img class="thumb" src="${photoThumb()}" alt="The chosen photo">` : ''}</div></li>
+        <li><div><b>Copy the instructions</b><p>They tell Claude how to list your books and where each spine is.</p><button class="btn go" data-act="copy-prompt">Copy instructions</button></div></li>
+        <li><div><b>Send both to Claude</b><p>Start a new chat, attach the same photo, paste the instructions and send.</p><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a></div></li>
         <li><div><b>Bring the reply back</b><p>Copy Claude's whole reply, return here and tap Paste.</p><button class="btn go" data-act="paste-reply">Paste reply</button>
         <details><summary>Paste by hand instead</summary><label>Claude's reply<textarea id="paste"></textarea></label><button class="btn" data-act="paste-go" style="margin-top:8px">Read the list</button></details></div></li></ol>`,
     scan: `<div class="cam" id="cam"><video playsinline muted></video></div><p>Hold the barcode on the back cover inside the frame. Each book is added to the list below.</p>
@@ -451,8 +483,8 @@ function drawDrafts() {
   if (!drafts.length) { el.innerHTML = ''; return; }
   if (el.contains(document.activeElement) && document.activeElement.id === 'to-shelf') return;
   const n = drafts.filter(d => d._keep).length, asks = drafts.some(d => !d._group);
-  el.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between"><h2>Check the list</h2><span>${drafts.some(d => d._state === 'offline') ? '<button class="link" data-act="retry" style="margin-right:14px">Try again</button>' : ''}<button class="link" data-act="drafts-clear">Clear</button></span></div>${importChoices()}
-    ${drafts.map(d => `<div class="pick"><label><input type="checkbox" data-draft="${d.id}" ${d._keep ? 'checked' : ''} ${d.title ? '' : 'disabled'} aria-label="Add ${esc(d.title || d.isbn)}"></label><div class="mini">${cover(d)}</div>
+  el.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between"><h2>Check the list</h2><span>${drafts.some(d => d._state === 'offline') ? '<button class="link" data-act="retry" style="margin-right:14px">Try again</button>' : ''}<button class="link" data-act="drafts-clear">Clear</button></span></div>${importChoices()}${drafts.some(d => d.spine) ? '<button class="link" data-act="no-spines">Add the books without these spine pictures</button>' : ''}
+    ${drafts.map(d => `<div class="pick"><label><input type="checkbox" data-draft="${d.id}" ${d._keep ? 'checked' : ''} ${d.title ? '' : 'disabled'} aria-label="Add ${esc(d.title || d.isbn)}"></label>${d.spine ? `<img class="cut" src="${esc(safeCover(d.spine))}" alt="Spine cut from the photo">` : `<div class="mini">${cover(d)}</div>`}
       <button class="edit" data-act="draft-edit" data-id="${d.id}"><b>${esc(d.title || (d._state === 'wait' ? 'Looking up ' + d.isbn : 'Not found: ' + d.isbn))}</b><small>${esc(meta(d))}</small>
       ${d._dup ? `<small class="warn">${d._dup}</small>` : d._merge ? `<small>${d._merge}</small>` : d._state === 'offline' ? '<small class="warn">Could not reach the book databases</small>' : !d.title && d._state !== 'wait' ? '<small class="warn">Tap to type the title</small>' : !d._sure ? '<small class="warn">Not sure, tap to check</small>' : d._state === 'wait' ? '<small>Finding details…</small>' : ''}</button></div>`).join('')}
     <div class="addbar"><div class="two"><label>Put them on shelf<input id="to-shelf" list="shelves" value="${esc(cfg.lastShelf)}" placeholder="Living room, top"></label>${asks ? `<label>Mark them as<select id="to-status">${Object.entries(STATUS).map(([k, l]) => `<option value="${k}" ${k === (add.status || 'unread') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}</div>
@@ -522,7 +554,7 @@ async function commitDrafts() {
   const status = $('#to-status')?.value || 'unread', chosen = drafts.filter(d => d._keep && d.title);
   const made = [], merged = new Map(), waiting = [];
   for (const d of chosen) {
-    const { _keep, _state, _dup, _merge, _sure, _result, _group, _as, ...b } = d, mine = _merge && store.findDuplicate(books, d);
+    const { _keep, _state, _dup, _merge, _sure, _result, _group, _as, _box, ...b } = d, mine = _merge && store.findDuplicate(books, d);
     if (mine) {
       if (!merged.has(mine)) merged.set(mine, structuredClone(mine));
       mergeInto(mine, b, status, cfg.lastShelf, _as); mine.updatedAt = new Date().toISOString();
@@ -538,6 +570,7 @@ async function commitDrafts() {
   const undoMerged = () => merged.forEach((old, b) => { for (const k of Object.keys(b)) delete b[k]; Object.assign(b, old); });
   try { await store.putBooks([...made, ...merged.keys()]); } catch { undoMerged(); toast('This phone could not save the books. Check free storage.'); return; }
   books.push(...made);
+  tintSpines();
   // Everything new gets its genre, language and cover looked up, imports included.
   enrich([...new Set([...waiting, ...made.filter(b => lacking(b) || !b.year)])]);
   // Books still being looked up stay in the queue by id, so their details arrive later.
@@ -574,7 +607,7 @@ function drawBook() {
   const tags = tagsOf(b);
   const facts = [['First published', b.firstYear && b.firstYear !== b.year ? b.firstYear : ''], ['This edition', [b.publisher, b.year].filter(Boolean).join(', ')], ['Pages', b.pages], ['Series', b.series],
     ['Readers\' rating', b.votes > 4 ? `${b.stars.toFixed(1)} of 5, from ${b.votes.toLocaleString('en-GB')} on Open Library` : ''], ['ISBN', b.isbn && b.isbn + (isbnRegion(b.isbn) ? ', ' + isbnRegion(b.isbn) : '')], ['Details from', b.source]].filter(x => x[1]);
-  sheet.innerHTML = bar('') + `<div class="body"><div class="hero">${cover(b)}<div><h2>${esc(b.title)}</h2>${b.subtitle ? `<p class="soft">${esc(b.subtitle)}</p>` : ''}<p>${esc(authorsText(b))}</p><label class="link">Use my own photo<input type="file" id="cover-now" accept="image/*"></label></div></div>
+  sheet.innerHTML = bar('') + `<div class="body"><div class="hero">${cover(b)}<div><h2>${esc(b.title)}</h2>${b.subtitle ? `<p class="soft">${esc(b.subtitle)}</p>` : ''}<p>${esc(authorsText(b))}</p><label class="link">Use my own cover photo<input type="file" id="cover-now" accept="image/*"></label></div></div>
     ${tags.length ? `<div class="tags">${tags.map(t => `<button data-act="tag" data-v="${esc(t)}" aria-label="Show my books tagged ${esc(t)}">${esc(t)}</button>`).join('')}</div>` : b._state === 'wait' ? '<p class="soft">Finding genre and language…</p>' : ''}
     <div class="pills">${Object.entries(STATUS).map(([k, l]) => `<button data-act="set-status" data-v="${k}" aria-pressed="${b.status === k}">${l}</button>`).join('')}</div>
     <div class="stars" role="group" aria-label="Your rating">${[1, 2, 3, 4, 5].map(n => `<button data-act="rate" data-v="${n}" class="${n <= b.rating ? 'on' : ''}" aria-label="${n} of 5" aria-pressed="${n === b.rating}">★</button>`).join('')}</div>
@@ -586,8 +619,18 @@ function drawBook() {
     ${b.owned === false && b.status !== 'wishlist' ? '<p class="note">You read this but do not own it.</p><button class="btn" data-act="own">I own this book</button>' : ''}
     ${isOwned(b) ? `<label>Shelf<input data-field="shelf" list="shelves" value="${esc(b.shelf)}" placeholder="Living room, top"></label><datalist id="shelves">${shelfNames().map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : ''}
     <label>Notes<textarea data-field="notes">${esc(b.notes)}</textarea></label>
+    ${isOwned(b) ? `<section class="form"><h3>Spine on the shelf</h3><div class="spine-row">${spine(b).replace('data-act="open"', 'disabled')}<div class="btns"><label class="btn">${b.spine ? 'New spine photo' : 'Use a spine photo'}<input type="file" id="spine-pic" accept="image/*"></label>${hasPhoto() ? '<button class="btn" data-act="spine-last">Cut from last photo</button>' : ''}${b.spine ? '<button class="btn" data-act="spine-none">Use drawn spine</button>' : ''}</div></div><small>One photo of a whole shelf can be used for each book on it.</small></section>` : ''}
     <div class="btns"><button class="btn go" data-act="like-this">Find similar books</button><button class="btn" data-act="edit">Edit details</button>${isOwned(b) ? '<button class="btn" data-act="own">I do not own this</button>' : ''}<button class="btn" data-act="delete">Remove</button></div>
     ${isOwned(b) ? `<details class="extra" ${b.loanTo ? 'open' : ''}><summary>Lend this book</summary><div class="two"><label>Lent to<input data-field="loanTo" value="${esc(b.loanTo)}" placeholder="Nobody"></label><label>Since<input data-field="loanDate" type="date" value="${esc(b.loanDate)}"></label></div></details>` : ''}</div>`;
+}
+
+async function openCrop(file) {
+  const b = books.find(x => x.id === openId);
+  editing = true;
+  sheet.innerHTML = bar('Cut out the spine') + `<div class="body"><p>Drag the frame over the spine of ${esc(b.title)} and pull its corners to the edges. Tap the photo to bring the frame there.</p><div id="crop"></div>
+    <div class="btns"><button class="btn go" data-act="spine-save">Use this spine</button><button class="btn" data-act="spine-turn">Turn photo</button><button class="btn" data-act="spine-back">Cancel</button></div></div>`;
+  sheet.scrollTop = 0;
+  try { await startCrop($('#crop'), file); } catch { ACT['spine-back'](); toast('That photo could not be opened.'); }
 }
 
 function drawEdit(b, title) {
@@ -612,12 +655,12 @@ async function submitEdit(form) {
   }
   const isNew = !books.includes(b);
   await save(b, patch);
-  fresh = null; draw(); openBook(b.id);
+  fresh = null; draw(); openBook(b.id); tintSpines();
   if (isNew) { toast('Added to your library'); if (lacking(b) || !b.year) enrich([b]); }
 }
 
-function closeSheet() { stopAdd(); openId = null; editing = false; fresh = null; document.body.append($('#toast')); if (sheet.open) sheet.close(); }
-sheet.addEventListener('close', () => { stopAdd(); openId = null; editing = false; fresh = null; document.body.append($('#toast')); draw(); });
+function closeSheet() { stopAdd(); openId = null; editing = false; fresh = null; document.body.append(toastEl); if (sheet.open) sheet.close(); }
+sheet.addEventListener('close', () => { stopAdd(); openId = null; editing = false; fresh = null; document.body.append(toastEl); draw(); });
 
 // ---------- files ----------
 async function giveFile(name, type, text) {
@@ -668,10 +711,17 @@ const ACT = {
     if (!text.trim() || text === claude.PASTE_PROMPT) { $('.steps details').open = true; add.error = text ? "That is still the instructions. Copy Claude's reply first." : 'Nothing could be pasted. Paste the reply into the box instead.'; return drawMsg(); }
     $('#paste').value = text; ACT['paste-go']();
   },
-  'paste-go': () => {
+  'paste-go': async () => {
     const list = booksFromText($('#paste').value);
     if (!list.length) { add.error = 'No books found in that text.'; return drawMsg(); }
-    $('#paste').value = ''; add.error = ''; add.info = `Read ${count(list.length, 'book')}.`; drawMsg(); addDrafts(list);
+    $('#paste').value = ''; add.error = ''; add.info = `Read ${count(list.length, 'book')}.`;
+    if (add.mode === 'photo' && await havePhoto()) {
+      let cut = 0;
+      for (const b of list) { const got = b.sure !== false && cutBox(b._box); if (got) { Object.assign(b, got); cut++; } }
+      if (cut) add.info += ` Cut out ${count(cut, 'spine')}. Check each picture shows the right book.`;
+    }
+    for (const b of list) delete b._box;
+    drawMsg(); addDrafts(list);
     $('#add-msg').scrollIntoView({ block: 'start' });
   },
   'draft-edit': (v, id) => { stopAdd(); fresh = drafts.find(d => d.id === id); editing = true; drawEdit(fresh, 'Correct this book'); sheet.scrollTop = 0; },
@@ -696,6 +746,23 @@ const ACT = {
     await save(store.makeBook({ ...b, status: 'wishlist', notes: why || '' })); store.setKV('recs', recs); draw(); toast('Added to your wishlist');
   },
   'rec-no': v => { dismissed.push(recKey(recs.splice(v, 1)[0])); store.setKV('dismissed', dismissed); store.setKV('recs', recs); draw(); },
+  'no-spines': () => { for (const d of drafts) if (d.spine) { d.spine = ''; markDup(d); } saveDrafts(); drawDrafts(); },
+  'spine-last': () => openCrop(),
+  'spine-turn': () => { turnPhoto(); startCrop($('#crop')); },
+  'spine-back': () => { editing = false; drawBook(); },
+  'spine-save': async () => {
+    const cut = cutSpine();
+    if (!cut) return toast('The spine is lying down. Turn the photo first.');
+    await save(books.find(x => x.id === openId), cut); editing = false; drawBook(); toast('Spine changed');
+  },
+  'spine-none': async () => { await save(books.find(x => x.id === openId), { spine: '' }); drawBook(); },
+  update: async () => {
+    if (!navigator.onLine) return toast('You are offline.');
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (!reg) return location.reload();
+    try { await reg.update(); } catch { return toast('Could not check. Try again in a moment.'); }
+    toast(reg.installing || reg.waiting ? 'Downloading the new version…' : `Version ${APP_VERSION} is the latest.`);
+  },
   'purge-ask': () => { askPurge = !askPurge; draw(); },
   purge: async () => {
     const gone = books.filter(isImport), oldDrafts = drafts;
@@ -766,9 +833,13 @@ document.addEventListener('change', async e => {
     else if (t.id === 'csv') importCSV(files[0]);
     else if (t.id === 'shelf-cam' || t.id === 'shelf-pics') readPhotos(files);
     else if (t.id === 'code-pic') busy('Reading the barcode…', async () => { const i = await isbnFromPhoto(files[0]); if (i) scanned(i); else add.error = 'No ISBN barcode in that photo. Get closer, or type the number under it.'; });
+    else if (t.id === 'spines-pic') {
+      try { const copy = await keepPhoto(files[0]); drawAdd(); await store.setKV('photo', copy).catch(() => {}); } catch { toast('That photo could not be opened.'); }
+    }
+    else if (t.id === 'spine-pic') openCrop(files[0]);
     else if (t.id === 'cover-now') {
       const b = books.find(x => x.id === openId);
-      try { await save(b, { cover: await coverFromPhoto(files[0]) }); drawBook(); toast('Cover changed'); } catch { toast('That photo could not be opened.'); }
+      try { await save(b, { cover: await coverFromPhoto(files[0]) }); drawBook(); tintSpines(); toast('Cover changed'); } catch { toast('That photo could not be opened.'); }
     }
     else if (t.id === 'cover-pic') {
       const b = fresh || books.find(x => x.id === openId);
@@ -790,6 +861,13 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { if 
     books = b; Object.assign(ui, u); Object.assign(cfg, c); drafts = d || []; recs = r || []; dismissed = x || [];
   } catch { toast('This browser is blocking storage, so books cannot be saved. Turn off private browsing.'); }
   draw();
-  enqueue(drafts.filter(d => d._state === 'wait')); resume();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  enqueue(drafts.filter(d => d._state === 'wait')); resume(); tintSpines();
+  if (cfg.version && cfg.version !== APP_VERSION) toast(`Updated to version ${APP_VERSION}`, "What's new", () => { ACT.tab('settings'); scrollTo(0, document.body.scrollHeight); });
+  if (cfg.version !== APP_VERSION) { cfg.version = APP_VERSION; saveCfg(); }
+  if ('serviceWorker' in navigator) {
+    const running = navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // The new files are in place, but this page is still the old one until it reloads.
+    if (running) navigator.serviceWorker.addEventListener('controllerchange', () => toast('A new version is ready', 'Restart', () => location.reload()));
+  }
 })();

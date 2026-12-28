@@ -80,7 +80,8 @@ export async function readShelf(cfg, tiles, signal) {
 
 /** For people without a key: paste this into the Claude app with the photo, then paste the reply back. */
 export const PASTE_PROMPT = `The attached photo shows my bookshelf. ${SHELF_RULES}
-Reply with only JSON in this shape: {"books":[{"title":"","author":"","language":"en","confidence":"high"}]}`;
+For each book also give box: the edges of its spine as [left, top, right, bottom], in thousandths of the photo's width and height, measured from the top left corner. Make the box fit that one spine tightly.
+Reply with only JSON in this shape: {"books":[{"title":"","author":"","language":"en","confidence":"high","box":[120,40,185,960]}]}`;
 
 /** Asks the free Claude app to look up categories the book databases do not have. */
 export const categoryPrompt = (books, genres) => `Search the web (Goodreads, StoryGraph, publishers, national libraries) and categorise these ${books.length} books of mine.

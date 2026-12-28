@@ -178,6 +178,28 @@ summary{min-height:44px;display:flex;align-items:center;color:var(--hot);font-we
 .facts dt{color:var(--soft)}
 .facts dd{margin:0;overflow-wrap:anywhere}
 label.link{cursor:pointer;display:inline-block;padding:10px 0}
-.progress{padding:0 16px;color:#d9c6e0;font-size:15px}
+.progress{margin:0;padding:10px 16px 0;background:var(--wall);color:#d9c6e0;font-size:15px}
 .progress:empty{display:none}
 .extra .two{margin-top:12px}
+
+.spine img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}
+.spine.real::after,.spine.real:not(.now)::before{display:none}
+.spine.real.now::before{z-index:1}
+.spine-row{display:flex;gap:18px;align-items:end;background:var(--wall);border-radius:14px;padding:14px 16px 0}
+.spine-row .btns{padding-bottom:14px}
+.spine-row .btn{background:#ffffff1f;color:#fff}
+.crop{height:min(58vh,560px);overflow:auto;padding:38px;border-radius:14px;background:#000;overscroll-behavior:contain}
+.crop-in{position:relative;margin:auto}
+.crop-in canvas{display:block;width:100%}
+.frame{position:absolute;outline:2px solid #fff;box-shadow:0 0 0 2px #000,0 0 0 4000px #0007;touch-action:none;cursor:move}
+.frame i{position:absolute;width:44px;height:44px;touch-action:none}
+.frame i::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:#ffd23f;border:2px solid #000}
+.frame [data-h=nw]{right:100%;bottom:100%;margin:-8px}.frame [data-h=ne]{left:100%;bottom:100%;margin:-8px}
+.frame [data-h=sw]{right:100%;top:100%;margin:-8px}.frame [data-h=se]{left:100%;top:100%;margin:-8px}
+.frame [data-h=nw]::after{right:0;bottom:0}.frame [data-h=ne]::after{left:0;bottom:0}.frame [data-h=sw]::after{right:0;top:0}.frame [data-h=se]::after{left:0;top:0}
+input[type=range]{padding:0;border:0;appearance:auto;accent-color:var(--hotfill)}
+
+.thumb{display:block;height:120px;border-radius:10px;margin-top:10px}
+.cut{height:96px;max-width:52px;object-fit:contain;flex:none}
+.release{margin-top:12px}.release ul{margin:4px 0 0;padding-left:20px}
+.pick .edit small{display:block}

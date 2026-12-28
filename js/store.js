@@ -36,7 +36,7 @@ export const newId = () => Date.now().toString(36) + Math.random().toString(36).
 export function makeBook(x = {}) {
   return {
     id: newId(), title: '', subtitle: '', authors: [], isbn: '', publisher: '', year: null, pages: null, language: '',
-    genres: [], kind: '', topics: [], places: [], tags: [], firstYear: null, series: '', description: '', cover: '', status: 'unread', rating: 0, shelf: '', loanTo: '', loanDate: '',
+    genres: [], kind: '', topics: [], places: [], tags: [], firstYear: null, series: '', description: '', cover: '', tint: '', spine: '', status: 'unread', rating: 0, shelf: '', loanTo: '', loanDate: '',
     page: null, finishedAt: '', notes: '', source: '', addedAt: new Date().toISOString(), ...x,
   };
 }

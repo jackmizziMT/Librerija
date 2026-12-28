@@ -52,7 +52,7 @@ export async function startScanner(video, onIsbn) {
   return stop;
 }
 
-async function draw(file, max) {
+export async function loadPhoto(file, max) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
   const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
@@ -65,7 +65,7 @@ async function draw(file, max) {
 export async function isbnFromPhoto(file) {
   const read = await reader();
   for (const size of [1600, 900, 2400]) {
-    const hit = await read(await draw(file, size));
+    const hit = await read(await loadPhoto(file, size));
     if (hit) return hit;
   }
   return null;
@@ -83,7 +83,7 @@ export function tileBoxes(w, h, side = 1500) {
 }
 
 export async function shelfTiles(file) {
-  const src = await draw(file, 3600);
+  const src = await loadPhoto(file, 3600);
   return tileBoxes(src.width, src.height).map(([x, y, w, h]) => {
     const k = Math.min(1, 1568 / Math.max(w, h)), c = document.createElement('canvas');
     c.width = Math.round(w * k); c.height = Math.round(h * k);
@@ -92,4 +92,4 @@ export async function shelfTiles(file) {
   });
 }
 
-export const coverFromPhoto = async file => (await draw(file, 420)).toDataURL('image/jpeg', 0.8);
+export const coverFromPhoto = async file => (await loadPhoto(file, 420)).toDataURL('image/jpeg', 0.8);

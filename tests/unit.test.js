@@ -7,6 +7,9 @@ import { plainName, langCode, titleMatch, authorMatch, yearOf } from '../js/text
 import { booksFromCSV, booksToCSV, booksFromText } from '../js/csv.js';
 import { findDuplicate, makeBook } from '../js/store.js';
 import { genresFrom, kindOf } from '../js/sources.js';
+import { inkFor, mainColour, snap } from '../js/spine.js';
+import fs from 'node:fs';
+import { APP_VERSION } from '../js/version.js';
 import { tileBoxes } from '../js/camera.js';
 
 test('ISBN: checks digits, converts ISBN-10, ignores other barcodes', () => {
@@ -96,4 +99,19 @@ test('Maltese books: ISBN, search and title match', async () => {
   const m = await maltaMatch({ title: 'Jarmuk', authors: ['Stephen Lughermo'] });
   assert.equal(m.title, 'Jarmuk'); assert.equal(m.isbn, undefined);
   assert.equal(await maltaMatch({ title: 'Jarmuk', authors: ['Jane Austen'] }), null);
+});
+test('spine colour: vivid beats paper, lettering stays readable', () => {
+  const px = (n, c) => Array.from({ length: n }, () => [...c, 255]).flat();
+  assert.equal(mainColour([...px(50, [250, 250, 250]), ...px(40, [200, 20, 30])]), '#c8141e');
+  assert.equal(mainColour(px(9, [255, 255, 255])), '#ffffff');
+  assert.equal(inkFor('#c8141e'), '#fff'); assert.equal(inkFor('#ffd23f'), '#1b0f20');
+});
+test('an edge snaps to the line beside it, not to a far one', () => {
+  const e = new Array(50).fill(1); e[22] = 90; e[40] = 200;
+  assert.equal(snap(e, 20, 5), 22);
+});
+test('release: the offline copy has the same version and every file', () => {
+  const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  assert.ok(sw.includes(`'library-${APP_VERSION}'`));
+  for (const f of fs.readdirSync(new URL('../js', import.meta.url))) assert.ok(sw.includes(`js/${f}`), f);
 });

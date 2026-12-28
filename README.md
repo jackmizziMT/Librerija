@@ -1,4 +1,4 @@
-# Librerija
+# Librerija ta' Jack
 
 A home library app for iPhone. It runs from a web address, installs to the home screen and works offline.
 
@@ -30,7 +30,7 @@ The key is stored unencrypted on the phone. Other sites published under the same
 ## Development
 
 No build step. `npm start` serves the app on port 8080 and `npm test` runs the tests.
-Raise `VERSION` in `sw.js` with every change, or installed phones keep the old files.
+Raise the version at the top of `js/version.js` and in `sw.js` with every change, and say what changed. Otherwise installed phones keep the old files.
 
 `vendor/anthropic.js` is `@anthropic-ai/sdk` 1.25.0 bundled with esbuild (MIT). `vendor/zxing.min.js` is `@zxing/library` 0.21.3 (Apache-2.0).
 Fonts are Schibsted Grotesk, Archivo Narrow and Libre Bodoni (SIL Open Font License).
