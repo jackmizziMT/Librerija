@@ -1,4 +1,5 @@
 // Free book databases, asked straight from the phone. Each source may fail on its own; results are merged.
+import { maltaIsbn } from './malta.js';
 import { authorMatch, langCode, norm, plainName, titleMatch, yearOf } from './text.js';
 
 const get = async (url, type = 'json', ms = 12000) => {
@@ -102,7 +103,7 @@ async function libris(isbn) {
   };
 }
 
-const EUROPE = [[/^9783/, [dnb]], [/^(9782|97910)/, [bnf]], [/^97891/, [libris]]];
+const EUROPE = [[/^9783/, [dnb]], [/^(9782|97910)/, [bnf]], [/^97891/, [libris]], [/^978(99909|99932|99957|9918)/, [maltaIsbn]]];
 
 /** Looks an ISBN up everywhere useful and keeps the best value for each field. */
 export async function lookupIsbn(isbn) {
@@ -193,5 +194,7 @@ export function bookLinks(b) {
     ['StoryGraph', `https://app.thestorygraph.com/browse?search_term=${q}`],
     ['Open Library', `https://openlibrary.org/search?q=${q}`],
     ['WorldCat', `https://search.worldcat.org/search?q=${q}`],
+    // Commas separate fields in this library system, so they must not appear in the words searched for.
+    ['HyDi, Malta', `https://hydi.um.edu.mt/primo-explore/search?query=any,contains,${encodeURIComponent((b.isbn || [b.title, b.authors?.[0]].filter(Boolean).join(' ')).replace(/,/g, ' '))}&vid=356MALT_VU1&lang=en_US`],
   ];
 }

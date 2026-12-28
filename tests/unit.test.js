@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { maltaIsbn, maltaSearch, maltaMatch } from '../js/malta.js';
 import { toIsbn13, isbnRegion } from '../js/isbn.js';
 import { plainName, langCode, titleMatch, authorMatch, yearOf } from '../js/text.js';
 import { booksFromCSV, booksToCSV, booksFromText } from '../js/csv.js';
@@ -61,4 +63,15 @@ test('photo tiles cover the whole picture', () => {
     const t = tileBoxes(w, h);
     assert.ok(Math.max(...t.map(b => b[0] + b[2])) >= w - 2 && Math.max(...t.map(b => b[1] + b[3])) >= h - 2 && t.length <= 9);
   }
+});
+
+test('Maltese books: ISBN, search and title match', async () => {
+  const file = await readFile(new URL('../data/malta.tsv', import.meta.url), 'utf8');
+  globalThis.fetch = async () => new Response(file);
+  const b = await maltaIsbn('9789995763886');
+  assert.deepEqual([b.title, b.authors, b.publisher, b.year], ['Jarmuk', ['Stephen Lughermo'], 'Horizons Communications', 2017]);
+  assert.equal((await maltaSearch('ilsien pajjizi grech')).length > 0, true);
+  const m = await maltaMatch({ title: 'Jarmuk', authors: ['Stephen Lughermo'] });
+  assert.equal(m.title, 'Jarmuk'); assert.equal(m.isbn, undefined);
+  assert.equal(await maltaMatch({ title: 'Jarmuk', authors: ['Jane Austen'] }), null);
 });

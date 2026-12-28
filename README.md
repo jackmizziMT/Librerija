@@ -20,8 +20,11 @@ A home library app for iPhone. It runs from a web address, installs to the home 
 
 Books are stored on the phone (IndexedDB). Nothing is sent to this repository. Book details come from Open Library, Google Books
 and the national libraries of Germany (DNB), France (BnF) and Sweden (Libris).
+Maltese books come from `data/malta.tsv`, built from the [National Book Council's ISBN database](https://www.isbndatabasemalta.org/)
+with `tools/build-malta.py`; run it again now and then to pick up new titles.
 
-Shelf photos, rare-ISBN web search and richer suggestions use the Claude API with the owner's own key, entered in Settings.
+Shelf photos are read by the owner's Claude app, by copy and paste, at no extra cost. A paid Claude API key is optional in Settings
+and lets the app do that itself, search the web for rare ISBNs and write richer suggestions.
 The key is stored unencrypted on the phone. Other sites published under the same `github.io` address share its storage, so publish only pages you trust there.
 
 ## Development

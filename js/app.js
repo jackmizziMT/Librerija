@@ -3,6 +3,7 @@ import { esc, norm, authorsText, sortName, langName, LANGS, today, niceDate } fr
 import * as store from './store.js';
 import { booksFromCSV, booksToCSV, booksFromText } from './csv.js';
 import { lookupIsbn, searchBooks, matchTitle, similarBooks, bookLinks } from './sources.js';
+import { maltaMatch, maltaSearch } from './malta.js';
 import { coverFromPhoto, isbnFromPhoto, shelfTiles, startScanner } from './camera.js';
 import * as claude from './claude.js';
 
@@ -186,16 +187,16 @@ function drawSettings() {
   main.innerHTML = `<header class="head"><div><h1>Settings</h1><p>Your books are stored only on this phone.</p></div></header><div class="wrap">
   <section class="form"><h2>Backup</h2><p class="soft">${cfg.lastBackup ? `Last backup ${niceDate(cfg.lastBackup)}.` : 'No backup yet.'} Save one to iCloud Drive now and then. Deleting the app deletes its books.</p>
     <div class="btns"><button class="btn go" data-act="backup">Back up</button><label class="btn">Restore<input type="file" id="restore" accept=".json,application/json"></label></div></section>
-  <section class="form"><h2>Claude</h2><p class="soft">A Claude API key lets the app read shelf photos by itself, search the web for rare ISBNs and write better suggestions. It is paid per use, separate from a Claude subscription. Create one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>, and set a monthly spend limit there. Everything else works without it.</p>
-    <label>API key<input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…" value="${esc(cfg.key)}"></label>
-    <label>Model<select id="model">${claude.MODELS.map(([id, l]) => `<option value="${id}" ${id === cfg.model ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-    <div class="btns"><button class="btn go" data-act="key-save">Save and test</button>${cfg.key ? '<button class="btn" data-act="key-forget">Remove key</button>' : ''}</div>${keyMsg ? `<p role="status">${esc(keyMsg)}</p>` : ''}
-    <small>The key stays on this phone and is sent only to Anthropic. It is not included in backups.</small></section>
   <section class="form"><h2>Move books in or out</h2><p class="soft">Import a CSV from Goodreads, StoryGraph, LibraryThing or this app.</p>
     <div class="btns"><label class="btn">Import CSV<input type="file" id="csv" accept=".csv,.tsv,text/csv,text/plain"></label><button class="btn" data-act="export">Export CSV</button></div></section>
   <section class="form"><h2>Reading goal</h2><label>Books a year<input id="goal" type="number" inputmode="numeric" min="1" max="999" value="${cfg.goal}"></label></section>
   ${incomplete().length ? `<section class="form"><h2>Missing details</h2><p class="soft">${count(incomplete().length, 'book')} without a cover, year, pages or genre.</p><button class="btn" data-act="fill" ${queue.length ? 'disabled' : ''}>${queue.length ? `Working, ${queue.length} to go` : 'Fill in what can be found'}</button></section>` : ''}
-  <section><h2>Where book details come from</h2><p class="soft" style="margin-top:8px">Open Library and Google Books for every book, plus the national libraries of Germany, France and Sweden when the ISBN comes from there.</p></section></div>`;
+  <section><h2>Where book details come from</h2><p class="soft" style="margin-top:8px">Open Library and Google Books for every book, plus the national libraries of Germany, France and Sweden when the ISBN comes from there. Maltese books come from the National Book Council's ISBN list of December 2026, which is stored in the app.</p></section>
+  <details class="extra" ${cfg.key || keyMsg ? 'open' : ''}><summary>Optional paid extra: Claude API key</summary><section class="form"><p class="soft">You do not need this. A Claude API key lets the app read shelf photos by itself, search the web for rare ISBNs and write better suggestions. It is paid per use, separate from a Claude subscription. Create one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>, and set a monthly spend limit there.</p>
+    <label>API key<input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…" value="${esc(cfg.key)}"></label>
+    <label>Model<select id="model">${claude.MODELS.map(([id, l]) => `<option value="${id}" ${id === cfg.model ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <div class="btns"><button class="btn go" data-act="key-save">Save and test</button>${cfg.key ? '<button class="btn" data-act="key-forget">Remove key</button>' : ''}</div>${keyMsg ? `<p role="status">${esc(keyMsg)}</p>` : ''}
+    <small>The key stays on this phone and is sent only to Anthropic. It is not included in backups.</small></section></details></div>`;
 }
 
 const PAGES = { library: drawLibrary, discover: drawDiscover, stats: drawStats, settings: drawSettings };
@@ -246,7 +247,7 @@ async function work() {
           else if (r.offline) state = 'offline';
         }
         if (b.title && (state !== 'ok' || !b.cover || !b.genres?.length || !b.authors?.length)) {
-          const m = await matchTitle(b);
+          const m = b.language === 'mt' ? await maltaMatch(b) || await matchTitle(b) : await matchTitle(b).catch(() => null) || await maltaMatch(b);
           if (m) { const { title, language, subjects, ...rest } = m; fill(b, rest); state = 'ok'; }
         }
       } catch { if (state !== 'ok') state = navigator.onLine ? 'miss' : 'offline'; }
@@ -309,10 +310,12 @@ function drawAdd() {
     '': `<div class="modes">${Object.entries(MODES).map(([k, [t, s, p]], i) => `<button data-act="mode" data-v="${k}" class="${i ? '' : 'big'}"><svg viewBox="0 0 24 24">${p}</svg><span>${t}<small>${s}</small></span></button>`).join('')}</div>`,
     photo: cfg.key ? `<p>Stand close, hold the phone level and fit about 10 to 40 books in each photo. Good light helps.</p>
         <div class="btns"><label class="btn go">Take a photo<input type="file" id="shelf-cam" accept="image/*" capture="environment"></label><label class="btn">Choose photos<input type="file" id="shelf-pics" accept="image/*" multiple></label></div>`
-      : `<p>Without an API key, the Claude app on your phone can read the photo for you.</p>
-        <ol style="margin:0;padding-left:22px;display:grid;gap:12px"><li>Copy these instructions.<br><button class="btn" data-act="copy-prompt" style="margin-top:6px">Copy instructions</button></li><li>In the Claude app, attach your shelf photo, paste, and send.</li><li>Copy the reply and paste it here.</li></ol>
-        <label>Claude's reply<textarea id="paste"></textarea></label><button class="btn go" data-act="paste-go">Read the list</button>
-        <p class="note">To have this app read photos directly, add an API key in <button class="link" data-act="tab" data-v="settings">Settings</button>.</p>`,
+      : `<p>Your Claude app reads the photo and this app adds the books. It is free with your normal Claude account.</p>
+        <ol class="steps"><li><div><b>Photograph the shelf</b><p>Use the iPhone camera. Stand close, with 10 to 40 books in the picture and good light.</p></div></li>
+        <li><div><b>Copy the instructions</b><p>They tell Claude how to list your books.</p><button class="btn go" data-act="copy-prompt">Copy instructions</button></div></li>
+        <li><div><b>Send both to Claude</b><p>Start a new chat, attach the photo, paste the instructions and send.</p><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a></div></li>
+        <li><div><b>Bring the reply back</b><p>Copy Claude's whole reply, return here and tap Paste.</p><button class="btn go" data-act="paste-reply">Paste reply</button>
+        <details><summary>Paste by hand instead</summary><label>Claude's reply<textarea id="paste"></textarea></label><button class="btn" data-act="paste-go" style="margin-top:8px">Read the list</button></details></div></li></ol>`,
     scan: `<div class="cam" id="cam"><video playsinline muted></video></div><p>Hold the barcode on the back cover inside the frame. Each book is added to the list below.</p>
       <label class="btn">Read a barcode from a photo<input type="file" id="code-pic" accept="image/*"></label>`,
     search: `<form id="find" class="form"><label>ISBN, title or author<input id="find-q" type="search" enterkeyhint="search" autocomplete="off" placeholder="978… or Il nome della rosa"></label>
@@ -389,7 +392,10 @@ const find = (q, lang) => busy('Searching…', async signal => {
   const isbn = toIsbn13(q), digits = cleanIsbn(q);
   if (isbn) { if (drafts.some(d => d.isbn === isbn)) { add.info = 'That ISBN is already in the list.'; return; } addDrafts([{ isbn }]); return; }
   if (/^[\d\sXx-]+$/.test(q) && digits.length >= 9) { add.error = 'That ISBN has a wrong digit. Check it against the back cover.'; return; }
-  const list = await searchBooks(q, { lang });
+  const [local, world] = await Promise.allSettled([maltaSearch(q), searchBooks(q, { lang })]);
+  if (world.status === 'rejected' && !local.value?.length) throw new Error('Could not reach Open Library. Try again in a moment.');
+  const list = [...(world.value || []), ...(local.value || [])];
+  if (lang === 'mt') list.reverse();
   if (signal.aborted) return;
   drafts = drafts.filter(d => d._keep || !d._result);
   if (!list.length) { add.info = 'Nothing found. Try fewer words, or type the book in.'; drawDrafts(); return; }
@@ -514,10 +520,17 @@ const ACT = {
   add: () => openAdd(), mode: v => openAdd(v), 'add-back': () => openAdd(),
   'add-stop': () => { add.abort?.abort(); add.abort = null; add.busy = ''; drawMsg(); },
   'copy-prompt': async () => { try { await navigator.clipboard.writeText(claude.PASTE_PROMPT); toast('Copied. Now open the Claude app.'); } catch { toast('Copying was blocked on this phone.'); } },
+  'paste-reply': async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch { /* refused: the box below still works */ }
+    if (!text.trim() || text === claude.PASTE_PROMPT) { $('.steps details').open = true; add.error = text ? "That is still the instructions. Copy Claude's reply first." : 'Nothing could be pasted. Paste the reply into the box instead.'; return drawMsg(); }
+    $('#paste').value = text; ACT['paste-go']();
+  },
   'paste-go': () => {
     const list = booksFromText($('#paste').value);
     if (!list.length) { add.error = 'No books found in that text.'; return drawMsg(); }
     $('#paste').value = ''; add.error = ''; add.info = `Read ${count(list.length, 'book')}.`; drawMsg(); addDrafts(list);
+    $('#add-msg').scrollIntoView({ block: 'start' });
   },
   'draft-edit': (v, id) => { stopAdd(); fresh = drafts.find(d => d.id === id); editing = true; drawEdit(fresh, 'Correct this book'); sheet.scrollTop = 0; },
   'drafts-clear': () => { const old = drafts; drafts = []; saveDrafts(); drawDrafts(); toast('List cleared', 'Undo', () => { drafts = old; saveDrafts(); drawDrafts(); }); },
