@@ -34,15 +34,27 @@ const GENRES = [
   ['Technology', /comput|programming|engineering|technolog/i],
 ];
 export function genresFrom(subjects) {
-  const list = (subjects || []).map(s => String(s.name || s)), all = list.join(' | ');
+  const list = (subjects || []).map(s => String(s.name || s).replace(/non-?\s?fiction/gi, 'factual'));
   // One stray tag among hundreds is noise: count the tags that agree.
   const hits = GENRES.map(([g, re], i) => [g, list.filter(s => re.test(s)).length, i]).filter(x => x[1] && x[1] >= list.length * 0.04)
     .sort((a, b) => b[1] - a[1] || a[2] - b[2]).slice(0, 3).map(x => x[0]);
-  const fiction = /\bfiction\b|\bnovel|roman\b|romanzo|novela/i.test(all);
+  const says = re => list.filter(s => re.test(s)).length;
+  // A lone "Fiction" tag on a history book is a volunteer's slip, so subjects that only suit non-fiction can outvote it.
+  const fiction = says(/\bfiction\b|\bnovel|roman\b|romanzo|novela/i) > says(/^(world |ancient |modern )?history\b|^civilization|factual|histoire du|geschichte|storia /i);
   if (fiction && !hits.some(g => GENRES.findIndex(x => x[0] === g) < 9)) return ['Fiction', ...hits.filter(g => ['Short stories', 'Poetry', 'Plays'].includes(g))];
   if (!hits.length && list.some(s => /^history\b|histoire|geschichte|storia/i.test(s))) return ['History'];
   return hits;
 }
+
+export const GENRE_NAMES = ['Fiction', 'History', ...GENRES.map(g => g[0])];
+/** Fiction or non-fiction, told from the genres; empty when they do not settle it. */
+export function kindOf(genres = []) {
+  const at = g => GENRES.findIndex(x => x[0] === g), first = genres.find(g => g !== 'Children');
+  if (!first || !GENRE_NAMES.includes(first)) return '';
+  return first === 'Fiction' || (at(first) > 0 && at(first) < 12) ? 'Fiction' : 'Non-fiction';
+}
+const ABOUT = ['genres', 'kind', 'topics', 'places', 'firstYear', 'stars', 'votes', 'work'];
+const about = d => Object.fromEntries(ABOUT.map(k => [k, d?.[k]]).filter(([, v]) => (Array.isArray(v) ? v.length : v)));
 
 // --- by ISBN ---
 
@@ -52,8 +64,9 @@ async function openLibrary(isbn) {
   // The work record often names the author when this one edition does not.
   const work = (await searchBooks('isbn:' + isbn, { limit: 1 }).catch(() => []))[0];
   return {
+    genres: genresFrom(v.subjects), ...about(work),
     title: v.title, subtitle: v.subtitle, authors: v.authors?.length ? v.authors.map(a => a.name) : work?.authors, publisher: v.publishers?.[0]?.name,
-    year: yearOf(v.publish_date), pages: v.number_of_pages, genres: work?.genres?.length ? work.genres : genresFrom(v.subjects), cover: v.cover?.medium || work?.cover,
+    year: yearOf(v.publish_date), pages: v.number_of_pages, cover: v.cover?.medium || work?.cover,
     language: work?.language, source: 'Open Library',
   };
 }
@@ -115,23 +128,37 @@ export async function lookupIsbn(isbn) {
   if (!hits.length) return { found: false, offline: asked.slice(0, -1).some(r => r.status === 'rejected') };
   const pick = k => hits.map(h => h[k]).find(v => (Array.isArray(v) ? v.length : v));
   const book = { isbn, source: hits.map(h => h.source).join(', ') };
-  for (const k of ['title', 'subtitle', 'authors', 'publisher', 'year', 'pages', 'language', 'genres', 'description', 'cover']) {
+  for (const k of ['title', 'subtitle', 'authors', 'publisher', 'year', 'pages', 'language', 'description', 'cover', ...ABOUT]) {
     const v = pick(k);
     if (v) book[k] = v;
   }
+  book.kind ||= kindOf(book.genres);
   return { found: true, book };
+}
+
+/** One request for a book whose title is already known, which keeps long imports quick. */
+export async function editionByIsbn(isbn) {
+  const d = (await searchBooks('isbn:' + isbn, { limit: 1 }))[0];
+  return d && { ...about(d), authors: d.authors, pages: d.pages, cover: d.cover, language: d.language, source: d.source };
+}
+
+export async function describe(work) {
+  const d = (await olGet(`${OL}${work}.json`))?.description;
+  // Drop the source notes and link lists that Open Library volunteers add underneath.
+  return String(d?.value || d || '').split(/\n\s*-{3,}|\(\[?source|\[source|\n\s*(?:contains|also contained)/i)[0].replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim();
 }
 
 // --- by title ---
 
-const FIELDS = 'key,title,author_name,first_publish_year,cover_i,language,subject,number_of_pages_median,ratings_average,ratings_count,editions,editions.title,editions.language,editions.cover_i';
+const FIELDS = 'key,title,author_name,first_publish_year,cover_i,language,subject,place,number_of_pages_median,ratings_average,ratings_count,editions,editions.title,editions.language,editions.cover_i';
 
 function fromDoc(d) {
-  const ed = d.editions?.docs?.[0];
+  const ed = d.editions?.docs?.[0], genres = genresFrom(d.subject);
   return {
     title: ed?.title || d.title, authors: (d.author_name || []).slice(0, 3), year: d.first_publish_year || null,
     pages: d.number_of_pages_median || null, cover: coverById(ed?.cover_i) || coverById(d.cover_i),
-    language: langCode(ed?.language?.[0]), genres: genresFrom(d.subject), subjects: d.subject || [], work: d.key, workTitle: d.title,
+    language: langCode(ed?.language?.[0]), genres, kind: kindOf(genres), topics: topics(d.subject).filter(t => !/imaginary|adaptations|anecdotes|social conditions/i.test(t) && /^[\x20-\x7e]+$/.test(t) && !GENRES.some(([, re]) => re.test(t)) && !(d.place || []).includes(t)).slice(0, 4), places: (d.place || []).filter(p => p.length < 30).slice(0, 2),
+    firstYear: d.first_publish_year || null, subjects: d.subject || [], work: d.key, workTitle: d.title,
     stars: d.ratings_average || 0, votes: d.ratings_count || 0, source: 'Open Library',
   };
 }
@@ -145,12 +172,19 @@ export async function searchBooks(q, { lang = '', limit = 12, sort = '' } = {}) 
 
 /** Finds a title seen on a spine. Returns null rather than a doubtful match. */
 export async function matchTitle({ title, authors = [], language = '' }) {
-  const p = new URLSearchParams({ title, limit: 5, fields: FIELDS });
+  // Subtitles differ between databases, so the search uses the main title only.
+  const p = new URLSearchParams({ title: title.split(/\s*[:(]\s*/)[0] || title, limit: 5, fields: FIELDS });
   if (authors[0]) p.set('author', authors[0]);
   if (language) p.set('lang', language);
   const docs = ((await olGet(`${OL}/search.json?${p}`))?.docs || []).map(fromDoc);
-  return docs.find(d => Math.max(titleMatch(d.title, title), titleMatch(d.workTitle, title)) >= 0.6 &&
-    (!authors[0] || authorMatch(authors[0], d.authors.join(' ')))) || null;
+  const score = d => Math.max(titleMatch(d.title, title), titleMatch(d.workTitle, title));
+  // Some books have stray duplicate records with nothing in them: between equal titles, take the one readers use.
+  const worth = d => score(d) + Math.min(d.votes, 100) / 500 + (d.genres.length ? 0.2 : 0);
+  const best = list => list.filter(d => score(d) >= 0.6 && (!authors[0] || authorMatch(authors[0], d.authors.join(' ')))).sort((a, b) => worth(b) - worth(a))[0] || null;
+  const hit = best(docs);
+  if (hit?.genres.length || !authors[0]) return hit;
+  // Translations are filed under the original title; a general search finds those by the edition's title.
+  return best([...docs, ...await searchBooks(`${title.split(/\s*[:(]\s*/)[0]} ${authors[0]}`, { limit: 5, lang: language }).catch(() => [])]);
 }
 
 const GENERIC = /^(general|fiction|history|literature|novels?|classics?|drama|romance|fantasy|adventure|biography|juvenile|children|reading|books?|translations?|large type|open syllabus|long now|new york times|in library|accessible|protected|continental european|english|american|british|italian|french|german|spanish|russian|readers|open library|staff picks|movie|film|ficci|historia|romans?\b|roman\b|nouvelles|criticism|psychology$|science$|philosophy$|comic books|england|great britain|united states|italy|france|germany|spain|europe|london|paris|biographies)|^[a-z ]*(language|literature)\b|[:=_]|--|\d|fiction, general|literary|bestseller|award|collection:/i;

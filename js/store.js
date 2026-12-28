@@ -36,14 +36,17 @@ export const newId = () => Date.now().toString(36) + Math.random().toString(36).
 export function makeBook(x = {}) {
   return {
     id: newId(), title: '', subtitle: '', authors: [], isbn: '', publisher: '', year: null, pages: null, language: '',
-    genres: [], series: '', description: '', cover: '', status: 'unread', rating: 0, shelf: '', loanTo: '', loanDate: '',
+    genres: [], kind: '', topics: [], places: [], tags: [], firstYear: null, series: '', description: '', cover: '', status: 'unread', rating: 0, shelf: '', loanTo: '', loanDate: '',
     page: null, finishedAt: '', notes: '', source: '', addedAt: new Date().toISOString(), ...x,
   };
 }
 
 /** The copy you already have, if any: same ISBN, or same title by the same author. */
 export function findDuplicate(books, x) {
+  const main = b => norm(String(b.title || '').split(/\s*[:(]\s*/)[0]);
+  // "Sapiens" and "Sapiens: A Brief History" are one book; two different subtitles are not.
+  const same = (a, b) => norm(a.title) && (norm(a.title) === norm(b.title) || (surname(a) && surname(b) && (norm(a.title) === main(b) || main(a) === norm(b.title))));
   const surname = b => norm(b.authors?.[0]).split(' ').pop();
   return books.find(b => b.id !== x.id && ((x.isbn && b.isbn === x.isbn) ||
-    (norm(b.title) && norm(b.title) === norm(x.title) && (!surname(b) || !surname(x) || surname(b) === surname(x)))));
+    (same(b, x) && (!surname(b) || !surname(x) || surname(b) === surname(x)))));
 }

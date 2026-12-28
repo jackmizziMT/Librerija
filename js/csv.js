@@ -36,8 +36,12 @@ export function booksFromCSV(text) {
     // Goodreads writes 0 owned copies for everyone who never filled it in, so 0 means "not known" and the app asks.
     const group = !raw || raw === 'wishlist' || Number(copies) > 0 || copies === 'yes' ? '' : raw === 'to-read' ? 'want' : 'had';
     const date = get('date read', 'last date read', 'finished').replace(/\//g, '-');
+    // Goodreads writes the series into the title: "Dune (Dune, #1)".
+    const [, title, series] = get('title').match(/^(.+?)\s*\(([^()]*#[^()]*)\)$/) || [, get('title'), ''];
+    const list = (...n) => get(...n).split(/[,;]/).map(x => x.trim()).filter(Boolean);
     return {
-      title: get('title'), authors, isbn: toIsbn13(get('isbn13', 'isbn/uid', 'isbn', 'isbns')) || '',
+      title, series: get('series') || series, kind: get('kind'), topics: list('topics'), places: list('places'), firstYear: yearOf(get('original publication year')),
+      tags: list('bookshelves').filter(x => !/^(read|to-read|currently-reading)$/.test(x)).map(x => x.replace(/-/g, ' ')), authors, isbn: toIsbn13(get('isbn13', 'isbn/uid', 'isbn', 'isbns')) || '',
       publisher: get('publisher'), year: yearOf(get('year published', 'year', 'date', 'original publication year')),
       pages: parseInt(get('number of pages', 'pages', 'page count'), 10) || null,
       language: langCode(get('language', 'languages')),
@@ -60,7 +64,8 @@ export function booksToCSV(books) {
   const cols = [['Title', b => b.title], ['Author', b => b.authors?.[0]], ['Additional Authors', b => b.authors?.slice(1).join(', ')],
     ['ISBN13', b => b.isbn], ['My Rating', b => b.rating || ''], ['Publisher', b => b.publisher], ['Number of Pages', b => b.pages],
     ['Year Published', b => b.year], ['Date Read', b => b.finishedAt], ['Owned Copies', b => (b.status === 'wishlist' || b.owned === false ? 0 : 1)], ['Exclusive Shelf', b => back[b.status] || b.status],
-    ['Language', b => b.language], ['Genres', b => b.genres?.join('; ')], ['Shelf', b => b.shelf], ['Loaned To', b => b.loanTo],
+    ['Language', b => b.language], ['Genres', b => b.genres?.join('; ')], ['Kind', b => b.kind], ['Topics', b => b.topics?.join('; ')], ['Places', b => b.places?.join('; ')],
+    ['Series', b => b.series], ['Original Publication Year', b => b.firstYear], ['Bookshelves', b => b.tags?.join('; ')], ['Shelf', b => b.shelf], ['Loaned To', b => b.loanTo],
     ['Loan Date', b => b.loanDate], ['Private Notes', b => b.notes]];
   return '\uFEFF' + [cols.map(c => c[0]), ...books.map(b => cols.map(c => c[1](b)))].map(r => r.map(q).join(',')).join('\r\n');
 }

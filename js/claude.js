@@ -82,7 +82,13 @@ export async function readShelf(cfg, tiles, signal) {
 export const PASTE_PROMPT = `The attached photo shows my bookshelf. ${SHELF_RULES}
 Reply with only JSON in this shape: {"books":[{"title":"","author":"","language":"en","confidence":"high"}]}`;
 
-const lastJSON = text => {
+/** Asks the free Claude app to look up categories the book databases do not have. */
+export const categoryPrompt = (books, genres) => `Search the web (Goodreads, StoryGraph, publishers, national libraries) and categorise these ${books.length} books of mine.
+${books.map((b, i) => `${i + 1}. ${b.title}${b.authors?.length ? ' | ' + b.authors.join(', ') : ''}${b.isbn ? ' | ISBN ' + b.isbn : ''}`).join('\n')}
+For each: genres, one to three from this list only: ${genres.join(', ')}. kind, "Fiction" or "Non-fiction". language, the ISO 639-1 code of the edition as titled above. topics, up to four short themes. places, where it is set or what country it is about. firstYear, when it was first published. description, one plain sentence in your own words. Leave out anything you cannot find; do not guess.
+Reply with only JSON in this shape, keeping my numbers: {"books":[{"n":1,"title":"","genres":["Historical fiction"],"kind":"Fiction","language":"it","topics":["Sicilian nobility"],"places":["Sicily"],"firstYear":1958,"description":""}]}`;
+
+export const lastJSON = text => {
   const a = text.indexOf('{'), z = text.lastIndexOf('}');
   if (a < 0 || z < a) throw new Error('Claude did not send a list back. Try again.');
   return JSON.parse(text.slice(a, z + 1));

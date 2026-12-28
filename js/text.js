@@ -61,3 +61,10 @@ export function niceDate(s) {
   const [y, m, d] = String(s).split('-').map(Number);
   return y ? new Date(y, (m || 1) - 1, d || 1).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 }
+
+/** The language an ISBN prefix points to, for countries where nearly every book is in one language. */
+export const isbnLanguage = isbn => ([[/^(978[01]|9798)/, 'en'], [/^(9782|97910)/, 'fr'], [/^9783/, 'de'], [/^(97888|97912)/, 'it'], [/^97884/, 'es'],
+  [/^97887/, 'da'], [/^97891/, 'sv'], [/^97882/, 'no'], [/^978(83)/, 'pl'], [/^978(90|94)/, 'nl'], [/^978(972|989)/, 'pt'], [/^978(960|618)/, 'el']]
+  .find(([re]) => re.test(isbn || '')) || [])[1] || '';
+/** A title that plainly is not English, whatever a database says about its edition. */
+export const notEnglish = t => /^(l['’]|le |la |les |il |lo |gli |i |der |die |das |el |los |las |un |une |uno |una )|[àâçèêëìîïòôùûäöüßñħġżċ]|\b(della|delle|degli|dell['’]|du|des|und|och|y)\b/i.test(t || '');

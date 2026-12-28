@@ -171,3 +171,13 @@ dialog::backdrop{background:#0008}
 .steps p{color:var(--soft);margin:2px 0 10px}.steps li:first-child p{margin-bottom:0}
 summary{min-height:44px;display:flex;align-items:center;color:var(--hot);font-weight:600;cursor:pointer}
 .extra{border-top:1px solid var(--line);padding-top:8px}
+
+.tags{display:flex;flex-wrap:wrap;gap:8px}
+.tags button{min-height:44px;padding:0 14px;border-radius:22px;background:var(--fill);font-size:15px;font-weight:600}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;margin:0;font-size:15px}
+.facts dt{color:var(--soft)}
+.facts dd{margin:0;overflow-wrap:anywhere}
+label.link{cursor:pointer;display:inline-block;padding:10px 0}
+.progress{padding:0 16px;color:#d9c6e0;font-size:15px}
+.progress:empty{display:none}
+.extra .two{margin-top:12px}

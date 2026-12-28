@@ -6,7 +6,7 @@ import { toIsbn13, isbnRegion } from '../js/isbn.js';
 import { plainName, langCode, titleMatch, authorMatch, yearOf } from '../js/text.js';
 import { booksFromCSV, booksToCSV, booksFromText } from '../js/csv.js';
 import { findDuplicate, makeBook } from '../js/store.js';
-import { genresFrom } from '../js/sources.js';
+import { genresFrom, kindOf } from '../js/sources.js';
 import { tileBoxes } from '../js/camera.js';
 
 test('ISBN: checks digits, converts ISBN-10, ignores other barcodes', () => {
@@ -53,6 +53,21 @@ test('CSV: tells owned, read and wanted books apart', () => {
   assert.equal(booksFromCSV('Title,Author\nE,Someone\n')[0]._group, '');
   const out = booksFromCSV(booksToCSV([makeBook({ title: 'Mine' }), makeBook({ title: 'Borrowed', status: 'read', owned: false })]));
   assert.deepEqual(out.map(b => b._as), ['', 'away']);
+});
+test('CSV: series leaves the title, own Goodreads shelves become tags', () => {
+  const [b] = booksFromCSV('Title,Author,Bookshelves,Original Publication Year\n"Dune (Dune, #1)",Frank Herbert,"to-read, sci-fi",1965\n');
+  assert.deepEqual([b.title, b.series, b.tags, b.firstYear], ['Dune', 'Dune, #1', ['sci fi'], 1965]);
+  assert.equal(booksFromCSV('Title\n1Q84 (Books 1 and 2)\n')[0].title, '1Q84 (Books 1 and 2)');
+});
+test('fiction or non-fiction', () => {
+  assert.equal(kindOf(genresFrom(['Fiction, historical, general', 'Sicily'])), 'Fiction');
+  assert.equal(kindOf(genresFrom(['Nonfiction', 'Economics', 'Finance'])), 'Non-fiction');
+  assert.equal(kindOf(['Children']), ''); assert.equal(kindOf([]), '');
+});
+test('duplicates: a missing subtitle is the same book, another subtitle is not', () => {
+  const have = [makeBook({ title: 'Sapiens: A Brief History', authors: ['Yuval Noah Harari'] })];
+  assert.ok(findDuplicate(have, { id: 'x', title: 'Sapiens', authors: ['Harari'] }));
+  assert.ok(!findDuplicate(have, { id: 'x', title: 'Sapiens: A Graphic History', authors: ['Harari'] }));
 });
 test('pasted lists: JSON inside a reply, and plain lines', () => {
   const [a] = booksFromText('Here you go:\n```json\n{"books":[{"title":"Emma","author":"Jane Austen","language":"en","confidence":"low"}]}\n```');

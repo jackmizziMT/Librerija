@@ -1,8 +1,8 @@
 import { cleanIsbn, isbnRegion, toIsbn13 } from './isbn.js';
-import { esc, norm, authorsText, sortName, langName, LANGS, today, niceDate } from './text.js';
+import { esc, norm, authorsText, sortName, notEnglish, titleMatch, isbnLanguage, langCode, langName, LANGS, today, niceDate } from './text.js';
 import * as store from './store.js';
 import { booksFromCSV, booksToCSV, booksFromText } from './csv.js';
-import { lookupIsbn, searchBooks, matchTitle, similarBooks, bookLinks } from './sources.js';
+import { lookupIsbn, searchBooks, matchTitle, editionByIsbn, describe, kindOf, GENRE_NAMES, similarBooks, bookLinks } from './sources.js';
 import { maltaMatch, maltaSearch } from './malta.js';
 import { coverFromPhoto, isbnFromPhoto, shelfTiles, startScanner } from './camera.js';
 import * as claude from './claude.js';
@@ -69,18 +69,23 @@ const SORTS = {
   year: ['Year', (a, b) => (b.year || 0) - (a.year || 0)],
 };
 const GROUPS = {
-  shelf: ['By shelf', b => b.shelf || 'No shelf set'], genre: ['By genre', b => b.genres?.[0] || 'No genre'],
+  shelf: ['By shelf', b => b.shelf || 'No shelf set'], genre: ['By genre', b => b.genres?.[0] || 'No genre'], kind: ['Fiction or not', b => b.kind || 'Not sorted yet'],
   language: ['By language', b => langName(b.language) || 'Language not set'], none: ['One long shelf', () => ''],
 };
 const FILTERS = [['all', 'All'], ['unread', 'Unread'], ['reading', 'Reading'], ['read', 'Read'], ['loan', 'On loan'], ['wishlist', 'Wishlist'], ['away', 'Not owned']];
 
+const tagsOf = b => [...new Set([b.kind, ...(b.genres || []), langName(b.language), ...(b.places || []), ...(b.topics || []), ...(b.tags || [])].filter(Boolean))];
+
 function shown() {
+  // "#Fiction" is an exact category, set by tapping one on a book; plain words search everything.
+  const tag = ui.q[0] === '#' && norm(ui.q);
   const words = norm(ui.q).split(' ').filter(Boolean), digits = cleanIsbn(ui.q);
   return books.filter(b => ui.status === 'all' ? isOwned(b) : ui.status === 'away' ? b.status !== 'wishlist' && b.owned === false : ui.status === 'loan' ? b.loanTo : b.status === ui.status)
     .filter(b => {
+      if (tag) return tagsOf(b).some(t => norm(t) === tag);
       if (!words.length) return true;
       if (digits.length > 8 && b.isbn.includes(digits)) return true;
-      const hay = norm([b.title, b.subtitle, authorsText(b), b.publisher, b.genres?.join(' '), b.shelf, b.series, b.notes, langName(b.language), b.loanTo].join(' '));
+      const hay = norm([b.title, b.subtitle, authorsText(b), b.publisher, b.genres?.join(' '), b.kind, b.topics?.join(' '), b.places?.join(' '), b.tags?.join(' '), b.shelf, b.series, b.notes, langName(b.language), b.loanTo].join(' '));
       return words.every(w => hay.includes(w));
     }).sort(SORTS[ui.sort][1]);
 }
@@ -112,10 +117,11 @@ function drawLibrary() {
   const out = books.filter(b => b.loanTo).length;
   main.innerHTML = `<header class="head"><div><h1>My library</h1><p>${count(owned().length, 'book')}${out ? `, ${out} on loan` : ''}</p>
     ${books.length ? `<div class="search"><input id="q" type="search" placeholder="Title, author, ISBN, note" aria-label="Search your books" value="${esc(ui.q)}" autocomplete="off"></div>
-    <div class="chips">${FILTERS.filter(([k]) => k !== 'away' || ui.status === k || books.some(b => b.owned === false)).map(([k, l]) => `<button data-act="status" data-v="${k}" aria-pressed="${ui.status === k}">${l}</button>`).join('')}</div>` : ''}</div></header>
+    <div class="chips">${FILTERS.filter(([k]) => ui.status === k || (k === 'away' ? books.some(b => b.owned === false) : k !== 'loan' || out)).map(([k, l]) => `<button data-act="status" data-v="${k}" aria-pressed="${ui.status === k}">${l}</button>`).join('')}</div>` : ''}</div></header>
     ${books.length ? `<div class="tools"><select id="group" aria-label="Group">${options(GROUPS, ui.group)}</select><select id="sort" aria-label="Sort">${options(SORTS, ui.sort)}</select>
     <div class="seg">${Object.entries(VIEW_ICONS).map(([k, p]) => `<button data-act="view" data-v="${k}" aria-pressed="${ui.view === k}" aria-label="${k} view"><svg viewBox="0 0 24 24">${p}</svg></button>`).join('')}</div></div>` : ''}
-    <section class="case" id="case"></section>`;
+    <p class="progress" id="progress" role="status"></p><section class="case" id="case"></section>`;
+  drawProgress();
   drawCase();
 }
 
@@ -178,13 +184,16 @@ function drawStats() {
     <div class="meter" role="img" aria-label="${done} of ${cfg.goal}"><i style="width:${Math.min(100, 100 * done / cfg.goal)}%"></i></div>
     <div class="nums">${[[mine.length, 'on your shelves'], [mine.filter(b => b.status === 'unread').length, 'still unread'], [pages.toLocaleString('en-GB'), 'pages read']].map(([n, l]) => `<div><div class="fig">${n}</div><small>${l}</small></div>`).join('')}</div>
     ${lent.length ? `<section><h2>Out on loan</h2><div class="list">${lent.map(b => `<button class="item" data-act="open" data-id="${esc(b.id)}"><div class="mini">${cover(b)}</div><div><b>${esc(b.title)}</b><small>With ${esc(b.loanTo)}${b.loanDate ? ' since ' + niceDate(b.loanDate) : ''}</small></div></button>`).join('')}</div></section>` : ''}
-    ${bars('Languages', tally(mine, b => langName(b.language)))}${bars('Genres', tally(mine, b => b.genres))}
+    ${bars('Languages', tally(mine, b => langName(b.language)))}${bars('Genres', tally(mine, b => b.genres))}${bars('Fiction or not', tally(mine, b => b.kind))}${bars('Set in or about', tally(mine, b => b.places).filter(x => x[1] > 1))}
     ${bars('Authors you own most', tally(mine, b => b.authors).filter(x => x[1] > 1))}
     ${bars('Published in', tally(mine, b => b.year ? `${Math.floor(b.year / 10) * 10}s` : ''))}</div>`;
 }
 
 // ---------- settings ----------
-const incomplete = () => books.filter(b => !b.cover || !b.pages || !b.year || !b.genres?.length);
+const incomplete = () => books.filter(b => !b.cover || !b.year || !b.genres?.length || !b.language || !b.kind);
+const uncategorised = () => books.filter(b => !b.genres?.length || !b.language || !b.kind);
+const ASK = 40; // books per question to Claude, so the reply is not cut short
+let catMsg = '';
 let keyMsg = '', askPurge = false;
 function purgeBox() {
   const n = books.filter(isImport).length;
@@ -199,7 +208,10 @@ function drawSettings() {
   <section class="form"><h2>Move books in or out</h2><p class="soft">Import a CSV from Goodreads, StoryGraph, LibraryThing or this app.</p>
     <div class="btns"><label class="btn">Import CSV<input type="file" id="csv" accept=".csv,.tsv,text/csv,text/plain"></label><button class="btn" data-act="export">Export CSV</button></div>${purgeBox()}</section>
   <section class="form"><h2>Reading goal</h2><label>Books a year<input id="goal" type="number" inputmode="numeric" min="1" max="999" value="${cfg.goal}"></label></section>
-  ${incomplete().length ? `<section class="form"><h2>Missing details</h2><p class="soft">${count(incomplete().length, 'book')} without a cover, year, pages or genre.</p><button class="btn" data-act="fill" ${queue.length ? 'disabled' : ''}>${queue.length ? `Working, ${queue.length} to go` : 'Fill in what can be found'}</button></section>` : ''}
+  ${incomplete().length ? `<section class="form"><h2>Missing details</h2><p class="soft">${count(incomplete().length, 'book')} without a cover, genre, language or year.</p><button class="btn" data-act="fill" ${queue.length ? 'disabled' : ''}>${queue.length ? `Working, ${queue.length} to go` : 'Fill in what can be found'}</button>
+    ${!queue.length && uncategorised().length ? `<p class="soft">Claude can look up the ${count(uncategorised().length, 'book')} still without a category, free, in your Claude app${uncategorised().length > ASK ? `, ${ASK} at a time` : ''}. Copy the question, paste it into a new chat, then copy the reply and come back.</p>
+    <div class="btns"><button class="btn" data-act="cat-copy">Copy question</button><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Open Claude</a><button class="btn" data-act="cat-paste">Paste reply</button></div>
+    <details><summary>Paste by hand instead</summary><label>Claude's reply<textarea id="cat-text"></textarea></label><button class="btn" data-act="cat-read" style="margin-top:8px">Read the reply</button></details>` : ''}${catMsg ? `<p class="note" role="status">${esc(catMsg)}</p>` : ''}</section>` : ''}
   <section><h2>Where book details come from</h2><p class="soft" style="margin-top:8px">Open Library and Google Books for every book, plus the national libraries of Germany, France and Sweden when the ISBN comes from there. Maltese books come from the National Book Council's ISBN list of December 2026, which is stored in the app.</p></section>
   <details class="extra" ${cfg.key || keyMsg ? 'open' : ''}><summary>Optional paid extra: Claude API key</summary><section class="form"><p class="soft">You do not need this. A Claude API key lets the app read shelf photos by itself, search the web for rare ISBNs and write better suggestions. It is paid per use, separate from a Claude subscription. Create one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>, and set a monthly spend limit there.</p>
     <label>API key<input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…" value="${esc(cfg.key)}"></label>
@@ -233,7 +245,7 @@ function toast(text, label, fn) {
 const queue = [];
 let working = false;
 const byId = id => drafts.find(d => d.id === id) || books.find(b => b.id === id);
-const EMPTY_ONLY = ['title', 'subtitle', 'authors', 'publisher', 'year', 'pages', 'language', 'genres', 'description', 'cover'];
+const EMPTY_ONLY = ['title', 'subtitle', 'authors', 'publisher', 'year', 'pages', 'language', 'genres', 'kind', 'topics', 'places', 'firstYear', 'stars', 'votes', 'work', 'description', 'cover'];
 
 function fill(b, found) {
   for (const k of EMPTY_ONLY) { const v = b[k]; if (!(Array.isArray(v) ? v.length : v) && found[k]) b[k] = found[k]; }
@@ -241,32 +253,90 @@ function fill(b, found) {
 }
 function enqueue(list) { for (const b of list) if (!queue.includes(b.id)) queue.push(b.id); work(); }
 
+// Books waiting for details carry _state 'wait', which is saved, so a long import carries on after the app is closed.
+let paused = false, misses = 0;
+function drawProgress() {
+  const el = $('#progress'), n = books.filter(b => b._state === 'wait').length;
+  if (el) el.textContent = !n ? '' : paused ? `${count(n, 'book')} still to look up. The book databases are not answering; trying again in a minute.` : `Finding genres, languages and covers: ${count(n, 'book')} to go. Keep the app open.`;
+}
+function resume() { paused = false; misses = 0; enqueue(books.filter(b => b._state === 'wait')); drawProgress(); }
+function enrich(list) { for (const b of list) b._state = 'wait'; store.putBooks(list).catch(() => {}); enqueue(list); }
+
+const lacking = b => !b.cover || !b.genres?.length || !b.kind || !b.authors?.length || !b.language;
+/** Fills one book from the databases. Says 'ok', 'miss', or 'offline' when nothing could be reached. */
+async function lookUp(b) {
+  let state = 'miss', failed = false;
+  if (b.isbn && b.title && isbnLanguage(b.isbn) === 'en') {
+    const e = await editionByIsbn(b.isbn).catch(() => { failed = true; });
+    if (e) { fill(b, e); state = 'ok'; }
+  } else if (b.isbn) {
+    const r = await lookupIsbn(b.isbn);
+    if (r.found) { fill(b, r.book); state = 'ok'; }
+    else if (cfg.key && !b.title) { const f = await claude.findIsbn(cfg, b.isbn); if (f) { fill(b, f); state = 'ok'; } }
+    else if (r.offline) failed = true;
+  }
+  if (b.title && (state !== 'ok' || lacking(b))) {
+    const world = () => matchTitle(b).catch(() => { failed = true; return null; });
+    const m = b.language === 'mt' ? await maltaMatch(b) || await world() : await world() || await maltaMatch(b);
+    if (m) {
+      const { title, language, subjects, year, ...rest } = m;
+      // Another edition's language only counts when it carries the same title, and its year is the work's, not this copy's.
+      fill(b, { ...rest, year: b.isbn ? null : year, language: isbnLanguage(b.isbn) || (titleMatch(title, b.title) > 0.9 && !(language === 'en' && notEnglish(b.title)) ? language : '') });
+      state = 'ok';
+    }
+  }
+  if (!b.language) b.language = isbnLanguage(b.isbn);
+  if (!b.kind) b.kind = kindOf(b.genres);
+  return state !== 'ok' && failed ? 'offline' : state;
+}
+
 async function work() {
-  if (working) return;
+  if (working || paused) return;
   working = true;
-  while (queue.length) {
+  while (queue.length && !paused) {
     const id = queue[0], b = byId(id);
     if (b) {
-      let state = 'miss';
-      try {
-        if (b.isbn) {
-          const r = await lookupIsbn(b.isbn);
-          if (r.found) { fill(b, r.book); state = 'ok'; }
-          else if (cfg.key && !b.title) { const f = await claude.findIsbn(cfg, b.isbn); if (f) { fill(b, f); state = 'ok'; } }
-          else if (r.offline) state = 'offline';
-        }
-        if (b.title && (state !== 'ok' || !b.cover || !b.genres?.length || !b.authors?.length)) {
-          const m = b.language === 'mt' ? await maltaMatch(b) || await matchTitle(b) : await matchTitle(b).catch(() => null) || await maltaMatch(b);
-          if (m) { const { title, language, subjects, ...rest } = m; fill(b, rest); state = 'ok'; }
-        }
-      } catch { if (state !== 'ok') state = navigator.onLine ? 'miss' : 'offline'; }
+      let state;
+      try { state = await lookUp(b); } catch { state = navigator.onLine ? 'miss' : 'offline'; }
+      misses = state === 'offline' ? misses + 1 : 0;
       if (drafts.includes(b)) { b._state = state; if (state !== 'ok' && !b.title) b._keep = false; else markDup(b); saveDrafts(); drawDrafts(); }
-      else if (books.includes(b)) { delete b._state; await save(b); drawIf('library'); if (openId === id && !editing) drawBook(); }
+      else if (books.includes(b)) {
+        if (state === 'offline') b._state = 'wait'; else delete b._state;
+        await save(b);
+        // Redrawing hundreds of spines for every book would make the shelves jump about.
+        if (queue.length % 10 === 1 || queue.length < 10) drawIf('library'); else drawProgress();
+        if (openId === id && !editing) drawBook();
+      }
     }
     queue.shift();
+    if (misses > 2 && queue.length) {
+      for (const d of drafts) if (queue.includes(d.id)) d._state = 'offline';
+      queue.length = 0; paused = true; saveDrafts(); drawDrafts(); drawProgress();
+      setTimeout(resume, 60000);
+    }
     drawIf('settings');
   }
   working = false;
+}
+
+function readCategories(text) {
+  let list;
+  try { list = claude.lastJSON(text).books; } catch { /* handled below */ }
+  if (!Array.isArray(list)) { catMsg = 'That is not a reply with a list of books. Copy the whole reply and try again.'; return draw(); }
+  const done = [], ids = cfg.asked || [], arr = v => (Array.isArray(v) ? v : []).map(String).slice(0, 4);
+  for (const x of list) {
+    const b = books.find(y => y.id === ids[x?.n - 1]);
+    // The number must still point at the same title, or a mixed-up reply would mislabel books.
+    if (!b || titleMatch(x.title, b.title) < 0.5) continue;
+    const genres = arr(x.genres).filter(g => GENRE_NAMES.includes(g)).slice(0, 3);
+    fill(b, { genres, kind: ['Fiction', 'Non-fiction'].includes(x.kind) ? x.kind : kindOf(genres), language: langCode(x.language), topics: arr(x.topics), places: arr(x.places),
+      firstYear: Number(x.firstYear) || null, description: String(x.description || '') });
+    done.push(b);
+  }
+  store.putBooks(done).catch(() => toast('This phone could not save the change. Check free storage.'));
+  const left = uncategorised().length;
+  catMsg = done.length ? `Updated ${count(done.length, 'book')}.${left ? ` ${left} still to sort; copy the next question.` : ''}` : 'None of those books matched the question you copied. Copy the question again.';
+  draw();
 }
 
 function markDup(d) {
@@ -282,8 +352,9 @@ function mergeInto(b, d, status, shelf, as) {
   if (isImport(d)) {
     if (b.status === 'wishlist' && (d.status !== 'unread' || as === 'own')) Object.assign(b, { status: d.status, owned: as !== 'away' });
     else if (as === 'own') b.owned = true;
-    for (const k of ['rating', 'finishedAt', 'notes', 'isbn', 'publisher', 'year', 'pages', 'language']) if (!b[k] && d[k]) b[k] = d[k];
+    for (const k of ['rating', 'finishedAt', 'notes', 'isbn', 'publisher', 'year', 'pages', 'language', 'series', 'firstYear']) if (!b[k] && d[k]) b[k] = d[k];
     if (b.status === 'unread' && d.status === 'read') b.status = 'read';
+    if (!b.tags?.length) b.tags = d.tags;
     return;
   }
   // The copy in hand decides the edition; a title read off a spine only fills gaps.
@@ -307,7 +378,7 @@ function retry() {
   for (const d of again) { d._state = 'wait'; if (!d.title) d._keep = true; }
   drawDrafts(); enqueue(again);
 }
-window.addEventListener('online', retry);
+window.addEventListener('online', () => { retry(); resume(); });
 
 // ---------- add books ----------
 const MODES = {
@@ -442,7 +513,7 @@ const find = (q, lang) => busy('Searching…', async signal => {
   if (signal.aborted) return;
   drafts = drafts.filter(d => d._keep || !d._result);
   if (!list.length) { add.info = 'Nothing found. Try fewer words, or type the book in.'; drawDrafts(); return; }
-  addDrafts(list.map(({ work, workTitle, stars, votes, subjects, ...b }) => ({ ...b, _result: true })), { keep: false, enrich: false });
+  addDrafts(list.map(({ workTitle, subjects, ...b }) => ({ ...b, _result: true })), { keep: false, enrich: false });
   add.info = 'Tick the ones you own.';
 });
 
@@ -467,7 +538,8 @@ async function commitDrafts() {
   const undoMerged = () => merged.forEach((old, b) => { for (const k of Object.keys(b)) delete b[k]; Object.assign(b, old); });
   try { await store.putBooks([...made, ...merged.keys()]); } catch { undoMerged(); toast('This phone could not save the books. Check free storage.'); return; }
   books.push(...made);
-  if (waiting.length) enqueue(waiting);
+  // Everything new gets its genre, language and cover looked up, imports included.
+  enrich([...new Set([...waiting, ...made.filter(b => lacking(b) || !b.year)])]);
   // Books still being looked up stay in the queue by id, so their details arrive later.
   drafts = drafts.filter(d => !chosen.includes(d) && !d._result);
   await saveDrafts();
@@ -485,27 +557,37 @@ async function commitDrafts() {
 
 // ---------- one book ----------
 let fresh = null; // a book being typed in, or a draft being corrected
-function openBook(id) { stopAdd(); openId = id; editing = false; fresh = null; drawBook(); if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
+const told = new Set(); // books whose description was already asked for
+async function addDescription(b) {
+  if (!b?.work || b.description || told.has(b.id)) return;
+  told.add(b.id);
+  const text = await describe(b.work).catch(() => '');
+  if (text && !b.description && books.includes(b)) { await save(b, { description: text }); if (openId === b.id && !editing) drawBook(); }
+}
+function openBook(id) { stopAdd(); openId = id; editing = false; fresh = null; drawBook(); addDescription(books.find(b => b.id === id)); if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 function openNew() { stopAdd(); fresh = store.makeBook({ shelf: cfg.lastShelf, source: 'Typed in' }); openId = null; editing = true; drawEdit(fresh, 'New book'); if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 
 function drawBook() {
   const b = books.find(x => x.id === openId);
   if (!b) return closeSheet();
   if (sheet.open && typing(sheet)) return;
-  const facts = [b.publisher, b.year, b.pages && b.pages + ' pages', langName(b.language)].filter(Boolean).join(', ');
-  sheet.innerHTML = bar('') + `<div class="body"><div class="hero">${cover(b)}<div><h2>${esc(b.title)}</h2>${b.subtitle ? `<p class="soft">${esc(b.subtitle)}</p>` : ''}<p>${esc(authorsText(b))}</p><label class="btn">Use my own photo<input type="file" id="cover-now" accept="image/*"></label></div></div>
+  const tags = tagsOf(b);
+  const facts = [['First published', b.firstYear && b.firstYear !== b.year ? b.firstYear : ''], ['This edition', [b.publisher, b.year].filter(Boolean).join(', ')], ['Pages', b.pages], ['Series', b.series],
+    ['Readers\' rating', b.votes > 4 ? `${b.stars.toFixed(1)} of 5, from ${b.votes.toLocaleString('en-GB')} on Open Library` : ''], ['ISBN', b.isbn && b.isbn + (isbnRegion(b.isbn) ? ', ' + isbnRegion(b.isbn) : '')], ['Details from', b.source]].filter(x => x[1]);
+  sheet.innerHTML = bar('') + `<div class="body"><div class="hero">${cover(b)}<div><h2>${esc(b.title)}</h2>${b.subtitle ? `<p class="soft">${esc(b.subtitle)}</p>` : ''}<p>${esc(authorsText(b))}</p><label class="link">Use my own photo<input type="file" id="cover-now" accept="image/*"></label></div></div>
+    ${tags.length ? `<div class="tags">${tags.map(t => `<button data-act="tag" data-v="${esc(t)}" aria-label="Show my books tagged ${esc(t)}">${esc(t)}</button>`).join('')}</div>` : b._state === 'wait' ? '<p class="soft">Finding genre and language…</p>' : ''}
     <div class="pills">${Object.entries(STATUS).map(([k, l]) => `<button data-act="set-status" data-v="${k}" aria-pressed="${b.status === k}">${l}</button>`).join('')}</div>
     <div class="stars" role="group" aria-label="Your rating">${[1, 2, 3, 4, 5].map(n => `<button data-act="rate" data-v="${n}" class="${n <= b.rating ? 'on' : ''}" aria-label="${n} of 5" aria-pressed="${n === b.rating}">★</button>`).join('')}</div>
+    ${b.description ? `<p>${esc(b.description.replace(/<[^>]*>/g, ' ').slice(0, 700))}</p>` : ''}
+    ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
+    <div class="links">${bookLinks(b).map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${l}</a>`).join('')}</div>
     ${b.status === 'reading' ? `<label>Page you are on${b.pages ? ` of ${b.pages}` : ''}<input data-field="page" type="number" inputmode="numeric" min="0" value="${b.page ?? ''}"></label>${b.pages && b.page ? `<div class="meter"><i style="width:${Math.min(100, 100 * b.page / b.pages)}%"></i></div>` : ''}` : ''}
     ${b.status === 'read' ? `<label>Finished on<input data-field="finishedAt" type="date" value="${esc(b.finishedAt)}"></label>` : ''}
     ${b.owned === false && b.status !== 'wishlist' ? '<p class="note">You read this but do not own it.</p><button class="btn" data-act="own">I own this book</button>' : ''}
-    ${isOwned(b) ? `<label>Shelf<input data-field="shelf" list="shelves" value="${esc(b.shelf)}" placeholder="Living room, top"></label><datalist id="shelves">${shelfNames().map(s => `<option value="${esc(s)}">`).join('')}</datalist>
-    <div class="two"><label>Lent to<input data-field="loanTo" value="${esc(b.loanTo)}" placeholder="Nobody"></label><label>Since<input data-field="loanDate" type="date" value="${esc(b.loanDate)}"></label></div>` : ''}
+    ${isOwned(b) ? `<label>Shelf<input data-field="shelf" list="shelves" value="${esc(b.shelf)}" placeholder="Living room, top"></label><datalist id="shelves">${shelfNames().map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : ''}
     <label>Notes<textarea data-field="notes">${esc(b.notes)}</textarea></label>
-    ${b.description ? `<p>${esc(b.description.replace(/<[^>]*>/g, ' ').slice(0, 700))}</p>` : ''}
-    <div>${facts ? `<p>${esc(facts)}</p>` : ''}${b.genres?.length ? `<p class="soft">${esc(b.genres.join(', '))}</p>` : ''}${b.isbn ? `<p class="soft">ISBN ${esc(b.isbn)}${isbnRegion(b.isbn) ? ', ' + isbnRegion(b.isbn) : ''}</p>` : ''}${b.source ? `<small>Details from ${esc(b.source)}</small>` : ''}</div>
-    <div class="links">${bookLinks(b).map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${l}</a>`).join('')}</div>
-    <div class="btns"><button class="btn go" data-act="like-this">Find similar books</button><button class="btn" data-act="edit">Edit details</button>${isOwned(b) ? '<button class="btn" data-act="own">I do not own this</button>' : ''}<button class="btn" data-act="delete">Remove</button></div></div>`;
+    <div class="btns"><button class="btn go" data-act="like-this">Find similar books</button><button class="btn" data-act="edit">Edit details</button>${isOwned(b) ? '<button class="btn" data-act="own">I do not own this</button>' : ''}<button class="btn" data-act="delete">Remove</button></div>
+    ${isOwned(b) ? `<details class="extra" ${b.loanTo ? 'open' : ''}><summary>Lend this book</summary><div class="two"><label>Lent to<input data-field="loanTo" value="${esc(b.loanTo)}" placeholder="Nobody"></label><label>Since<input data-field="loanDate" type="date" value="${esc(b.loanDate)}"></label></div></details>` : ''}</div>`;
 }
 
 function drawEdit(b, title) {
@@ -513,14 +595,14 @@ function drawEdit(b, title) {
   sheet.innerHTML = bar(title) + `<form id="edit" class="body"><div class="hero">${cover(b)}<div class="btns"><label class="btn">Use my own photo<input type="file" id="cover-pic" accept="image/*"></label></div></div>
     ${b.isbn && !b.title ? `<p class="note">No free database has ISBN ${esc(b.isbn)}. Look it up, then type what you find:</p><div class="links">${bookLinks(b).map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${l}</a>`).join('')}</div>` : ''}${f('title', 'Title', 'required')}${f('subtitle', 'Subtitle')}${f('authors', 'Authors, separated by commas')}${f('isbn', 'ISBN', 'inputmode="numeric"')}
     <div class="two">${f('publisher', 'Publisher')}${f('year', 'Year', 'type="number" inputmode="numeric"')}${f('pages', 'Pages', 'type="number" inputmode="numeric"')}<label>Language<select name="language"><option value="">Not set</option>${LANGS.map(c => `<option value="${c}" ${c === b.language ? 'selected' : ''}>${langName(c)}</option>`).join('')}</select></label></div>
-    ${f('genres', 'Genres, separated by commas')}${f('series', 'Series')}${f('shelf', 'Shelf')}<p class="warn" id="edit-msg" role="alert"></p><button class="btn go wide">Save</button></form>`;
+    ${f('genres', 'Genres, separated by commas')}<label>Fiction or not<select name="kind">${['', 'Fiction', 'Non-fiction'].map(k => `<option value="${k}" ${k === (b.kind || '') ? 'selected' : ''}>${k || 'Not set'}</option>`).join('')}</select></label>${f('topics', 'Topics, separated by commas')}${f('places', 'Places, separated by commas')}${f('series', 'Series')}${f('shelf', 'Shelf')}<p class="warn" id="edit-msg" role="alert"></p><button class="btn go wide">Save</button></form>`;
 }
 
 async function submitEdit(form) {
   const v = Object.fromEntries(new FormData(form)), split = s => s.split(',').map(x => x.trim()).filter(Boolean);
   const isbn = v.isbn.trim() ? toIsbn13(v.isbn) : '';
   if (isbn === null) { $('#edit-msg').textContent = 'That ISBN has a wrong digit. Check it, or leave it empty.'; return; }
-  const patch = { ...v, title: v.title.trim(), isbn, authors: split(v.authors), genres: split(v.genres), year: Number(v.year) || null, pages: Number(v.pages) || null };
+  const patch = { ...v, title: v.title.trim(), isbn, authors: split(v.authors), genres: split(v.genres), topics: split(v.topics), places: split(v.places), year: Number(v.year) || null, pages: Number(v.pages) || null };
   if (!patch.title) { $('#edit-msg').textContent = 'Add a title first.'; return; }
   const b = fresh || books.find(x => x.id === openId);
   if (b._pic) { patch.cover = b._pic; delete b._pic; }
@@ -531,7 +613,7 @@ async function submitEdit(form) {
   const isNew = !books.includes(b);
   await save(b, patch);
   fresh = null; draw(); openBook(b.id);
-  if (isNew) { toast('Added to your library'); if (!b.cover || !b.year) enqueue([b]); }
+  if (isNew) { toast('Added to your library'); if (lacking(b) || !b.year) enrich([b]); }
 }
 
 function closeSheet() { stopAdd(); openId = null; editing = false; fresh = null; document.body.append($('#toast')); if (sheet.open) sheet.close(); }
@@ -610,7 +692,7 @@ const ACT = {
   'like-this': () => { ui.recSeed = openId; ui.tab = 'discover'; closeSheet(); draw(); scrollTo(0, 0); if (!recBusy) suggest(); },
   rec: suggest, 'rec-stop': () => { recAbort.abort(); recBusy = false; draw(); },
   'rec-want': async v => {
-    const { work, workTitle, stars, votes, subjects, score, shared, why, because, link, ...b } = recs.splice(v, 1)[0];
+    const { workTitle, subjects, score, shared, why, because, link, ...b } = recs.splice(v, 1)[0];
     await save(store.makeBook({ ...b, status: 'wishlist', notes: why || '' })); store.setKV('recs', recs); draw(); toast('Added to your wishlist');
   },
   'rec-no': v => { dismissed.push(recKey(recs.splice(v, 1)[0])); store.setKV('dismissed', dismissed); store.setKV('recs', recs); draw(); },
@@ -628,7 +710,20 @@ const ACT = {
     if (await giveFile(`library-backup-${today()}.json`, 'application/json', JSON.stringify({ app: 'home-library', version: 1, savedAt: new Date().toISOString(), books: clean, dismissed }))) { cfg.lastBackup = today(); saveCfg(); draw(); }
   },
   export: () => giveFile(`library-${today()}.csv`, 'text/csv', booksToCSV(books)),
-  fill: () => { enqueue(incomplete()); draw(); },
+  fill: () => { catMsg = ''; paused = false; misses = 0; enrich(incomplete()); draw(); },
+  'cat-copy': async () => {
+    const list = uncategorised().slice(0, ASK);
+    cfg.asked = list.map(b => b.id); saveCfg(); catMsg = '';
+    try { await navigator.clipboard.writeText(claude.categoryPrompt(list, GENRE_NAMES)); toast('Copied. Now open the Claude app.'); } catch { toast('Copying was blocked on this phone.'); }
+  },
+  'cat-paste': async () => {
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch { /* refused: the box below still works */ }
+    if (!text.trim() || text.startsWith('Search the web (Goodreads')) { catMsg = text ? "That is still the question. Copy Claude's reply first." : 'Nothing could be pasted. Open "Paste by hand instead".'; return draw(); }
+    readCategories(text);
+  },
+  'cat-read': () => readCategories($('#cat-text').value),
+  tag: v => { closeSheet(); Object.assign(ui, { tab: 'library', q: '#' + v }); if (!shown().length) ui.status = 'all'; draw(); scrollTo(0, 0); },
   'key-save': async () => {
     cfg.key = $('#key').value.trim(); cfg.model = $('#model').value; await saveCfg();
     if (!cfg.key) { keyMsg = 'No key saved.'; return draw(); }
@@ -695,6 +790,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { if 
     books = b; Object.assign(ui, u); Object.assign(cfg, c); drafts = d || []; recs = r || []; dismissed = x || [];
   } catch { toast('This browser is blocking storage, so books cannot be saved. Turn off private browsing.'); }
   draw();
-  enqueue(drafts.filter(d => d._state === 'wait'));
+  enqueue(drafts.filter(d => d._state === 'wait')); resume();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
