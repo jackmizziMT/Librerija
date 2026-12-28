@@ -608,13 +608,22 @@ function drawBook() {
   const b = books.find(x => x.id === openId);
   if (!b) return closeSheet();
   if (sheet.open && typing(sheet)) return;
-  const tags = tagsOf(b);
+  const tags = tagsOf(b), more = $('#more-sort')?.open && $('#more-sort').dataset.id === b.id;
+  const genres = [...new Set([...GENRE_NAMES, ...books.flatMap(x => x.genres || [])])].sort((x, y) => x.localeCompare(y));
   const facts = [['First published', b.firstYear && b.firstYear !== b.year ? b.firstYear : ''], ['This edition', [b.publisher, b.year].filter(Boolean).join(', ')], ['Pages', b.pages], ['Series', b.series],
     ['Readers\' rating', b.votes > 4 ? `${b.stars.toFixed(1)} of 5, from ${b.votes.toLocaleString('en-GB')} on Open Library` : ''], ['ISBN', b.isbn && b.isbn + (isbnRegion(b.isbn) ? ', ' + isbnRegion(b.isbn) : '')], ['Details from', b.source]].filter(x => x[1]);
   sheet.innerHTML = bar('') + `<div class="body"><div class="hero">${cover(b)}<div><h2>${esc(b.title)}</h2>${b.subtitle ? `<p class="soft">${esc(b.subtitle)}</p>` : ''}<p>${esc(authorsText(b))}</p><label class="link">Use my own cover photo<input type="file" id="cover-now" accept="image/*"></label></div></div>
     ${tags.length ? `<div class="tags">${tags.map(t => `<button data-act="tag" data-v="${esc(t)}" aria-label="Show my books tagged ${esc(t)}">${esc(t)}</button>`).join('')}</div>` : b._state === 'wait' ? '<p class="soft">Finding genre and language…</p>' : ''}
     <div class="two"><label>Fiction or not<select id="set-kind">${['', 'Fiction', 'Non-fiction'].map(k => `<option value="${k}" ${k === (b.kind || '') ? 'selected' : ''}>${k || 'Not set'}</option>`).join('')}</select></label>
-    <label>Main genre<select id="set-genre">${[...new Set(['', b.genres?.[0] || '', ...[...GENRE_NAMES].sort()])].map(g => `<option ${g === (b.genres?.[0] || '') ? 'selected' : ''} value="${esc(g)}">${esc(g || 'Not set')}</option>`).join('')}</select></label></div>
+    <label>Main genre<select id="set-genre">${['', ...genres].map(g => `<option ${g === (b.genres?.[0] || '') ? 'selected' : ''} value="${esc(g)}">${esc(g || 'Not set')}</option>`).join('')}<option value="+">Another genre…</option></select></label></div>
+    ${isOwned(b) ? `<label>Shelf<input data-field="shelf" list="shelves" value="${esc(b.shelf)}" placeholder="Living room, top"></label><datalist id="shelves">${shelfNames().map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : ''}
+    <details class="extra" id="more-sort" data-id="${esc(b.id)}" ${more ? 'open' : ''}><summary>More sorting options</summary><div class="two">
+      <label>Language<select data-field="language"><option value="">Not set</option>${[...new Set([...LANGS, b.language].filter(Boolean))].map(c => `<option value="${esc(c)}" ${c === b.language ? 'selected' : ''}>${esc(langName(c))}</option>`).join('')}</select></label>
+      <label>Year<input data-field="year" type="number" inputmode="numeric" value="${b.year ?? ''}"></label>
+      <label>Author<input data-field="authors" value="${esc(authorsText(b))}"></label>
+      <label>Title<input data-field="title" value="${esc(b.title)}"></label>
+      <label>Added on<input data-field="addedAt" type="date" value="${esc((b.addedAt || '').slice(0, 10))}"></label>
+      <label>Rating<select data-field="rating">${[0, 1, 2, 3, 4, 5].map(n => `<option value="${n}" ${n === (b.rating || 0) ? 'selected' : ''}>${n ? `${n} of 5` : 'Not rated'}</option>`).join('')}</select></label></div></details>
     <div class="pills">${Object.entries(STATUS).map(([k, l]) => `<button data-act="set-status" data-v="${k}" aria-pressed="${b.status === k}">${l}</button>`).join('')}</div>
     <div class="stars" role="group" aria-label="Your rating">${[1, 2, 3, 4, 5].map(n => `<button data-act="rate" data-v="${n}" class="${n <= b.rating ? 'on' : ''}" aria-label="${n} of 5" aria-pressed="${n === b.rating}">★</button>`).join('')}</div>
     ${b.description ? `<p>${esc(b.description.replace(/<[^>]*>/g, ' ').slice(0, 700))}</p>` : ''}
@@ -623,7 +632,6 @@ function drawBook() {
     ${b.status === 'reading' ? `<label>Page you are on${b.pages ? ` of ${b.pages}` : ''}<input data-field="page" type="number" inputmode="numeric" min="0" value="${b.page ?? ''}"></label>${b.pages && b.page ? `<div class="meter"><i style="width:${Math.min(100, 100 * b.page / b.pages)}%"></i></div>` : ''}` : ''}
     ${b.status === 'read' ? `<label>Finished on<input data-field="finishedAt" type="date" value="${esc(b.finishedAt)}"></label>` : ''}
     ${b.owned === false && b.status !== 'wishlist' ? '<p class="note">You read this but do not own it.</p><button class="btn" data-act="own">I own this book</button>' : ''}
-    ${isOwned(b) ? `<label>Shelf<input data-field="shelf" list="shelves" value="${esc(b.shelf)}" placeholder="Living room, top"></label><datalist id="shelves">${shelfNames().map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : ''}
     <label>Notes<textarea data-field="notes">${esc(b.notes)}</textarea></label>
     ${isOwned(b) ? `<section class="form"><h3>Spine on the shelf</h3><div class="spine-row"><div style="--z:${sizeOf()}">${spine(b).replace('data-act="open"', 'disabled')}</div><div class="btns"><label class="btn">${b.spine ? 'New spine photo' : 'Use a spine photo'}<input type="file" id="spine-pic" accept="image/*"></label>${hasPhoto() ? '<button class="btn" data-act="spine-last">Cut from last photo</button>' : ''}${b.spine ? '<button class="btn" data-act="spine-none">Use drawn spine</button>' : ''}</div></div><small>One photo of a whole shelf can be used for each book on it.</small></section>` : ''}
     <div class="btns"><button class="btn go" data-act="like-this">Find similar books</button><button class="btn" data-act="edit">Edit details</button>${isOwned(b) ? '<button class="btn" data-act="own">I do not own this</button>' : ''}<button class="btn" data-act="delete">Remove</button></div>
@@ -825,16 +833,22 @@ document.addEventListener('change', async e => {
   if (t.dataset.import) importAs(t.dataset.import, t.value);
   else if (t.dataset.draft) { drafts.find(d => d.id === t.dataset.draft)._keep = t.checked; saveDrafts(); drawDrafts(); }
   else if (t.dataset.field) {
-    const b = books.find(x => x.id === openId), k = t.dataset.field, patch = { [k]: k === 'page' ? Number(t.value) || null : t.value.trim() };
+    const b = books.find(x => x.id === openId), k = t.dataset.field, v = t.value.trim();
+    const patch = { [k]: k === 'page' || k === 'year' ? Number(v) || null : k === 'rating' ? Number(v) : k === 'authors' ? v.split(',').map(x => x.trim()).filter(Boolean) : v };
+    // A book cannot be left without a title or a date, so clearing those puts the old value back.
+    if ((k === 'title' || k === 'addedAt') && !v) return drawBook();
+    if (k === 'addedAt') patch.addedAt = new Date(v + 'T12:00').toISOString();
     if (k === 'loanTo') patch.loanDate = patch.loanTo ? b.loanDate || today() : '';
     await save(b, patch);
     if (k === 'loanTo') { const d = $('[data-field=loanDate]'); if (d) d.value = b.loanDate; }
+    if (['language', 'year', 'authors', 'title', 'rating'].includes(k)) { if (t.tagName === 'SELECT') t.blur(); drawBook(); }
   }
   else if (t.id === 'to-status') add.status = t.value;
   else if (t.id === 'group' || t.id === 'sort' || t.id === 'recLang' || t.id === 'recSeed') { ui[t.id] = t.value; saveUI(); if (ui.tab === 'library') drawCase(); }
   else if (t.id === 'spines') { cfg.spines = t.value; saveCfg(); }
   else if (t.id === 'set-kind' || t.id === 'set-genre') {
     const b = books.find(x => x.id === openId);
+    if (t.value === '+') { ACT.edit(); $('[name=genres]').focus(); return; }
     if (t.id === 'set-kind') await save(b, { kind: t.value });
     else { const genres = [t.value, ...(b.genres || []).slice(1)].filter((g, i, l) => g && l.indexOf(g) === i); await save(b, { genres, kind: kindOf(genres.slice(0, 1)) || b.kind }); }
     t.blur(); drawBook();
