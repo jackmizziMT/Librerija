@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { toIsbn13, isbnRegion } from '../js/isbn.js';
+import { plainName, langCode, titleMatch, authorMatch, yearOf } from '../js/text.js';
+import { booksFromCSV, booksToCSV, booksFromText } from '../js/csv.js';
+import { findDuplicate, makeBook } from '../js/store.js';
+import { genresFrom } from '../js/sources.js';
+import { tileBoxes } from '../js/camera.js';
+
+test('ISBN: checks digits, converts ISBN-10, ignores other barcodes', () => {
+  assert.equal(toIsbn13('978-0-14-032872-1'), '9780140328721');
+  assert.equal(toIsbn13('0140328726'), '9780140328721');
+  assert.equal(toIsbn13('080442957X'), '9780804429573');
+  assert.equal(toIsbn13('9780140328722'), null);
+  assert.equal(toIsbn13('4006381333931'), null);
+});
+test('ISBN: names the region', () => {
+  assert.equal(isbnRegion('9788804668237'), 'Italy');
+  assert.equal(isbnRegion('9789995712345'), 'Malta');
+  assert.equal(isbnRegion('9789993212345'), 'Malta');
+  assert.equal(isbnRegion('9791012345678'), 'France');
+});
+test('text helpers', () => {
+  assert.equal(plainName('Kafka, Franz [Verfasser]'), 'Franz Kafka');
+  assert.equal(plainName('Camus, Albert (1913-1960). Auteur du texte'), 'Albert Camus');
+  assert.equal(plainName('Zetterling, Niklas, 1963-'), 'Niklas Zetterling');
+  assert.equal(langCode('ger'), 'de'); assert.equal(langCode('Italian'), 'it');
+  assert.ok(titleMatch('Il nome della rosa', 'Il nome della rosa: romanzo') > 0.9);
+  assert.ok(titleMatch('Emma', 'Middlemarch') < 0.1);
+  assert.ok(authorMatch('Gabriel García Márquez', 'Garcia Marquez, Gabriel'));
+  assert.equal(yearOf('March 1998'), 1998);
+});
+test('genres come from a fixed list', () => {
+  assert.deepEqual(genresFrom(['Fiction', 'Italian language']), ['Fiction']);
+  assert.equal(genresFrom(['Detective and mystery stories', 'Novela de misterio', 'Fiction'])[0], 'Mystery and crime');
+  assert.deepEqual(genresFrom([]), []);
+});
+test('CSV: Goodreads export, quotes and line breaks', () => {
+  const [b] = booksFromCSV('Title,Author,Additional Authors,ISBN,ISBN13,My Rating,Number of Pages,Date Read,Exclusive Shelf,My Review\r\n"Emma, a novel",Jane Austen,"A. Editor, B. Editor","=""0141439580""","=""9780141439587""",4,474,2024/03/05,read,"Line one\nsaid ""hi"""\r\n');
+  assert.deepEqual([b.title, b.authors, b.isbn, b.rating, b.status, b.finishedAt], ['Emma, a novel', ['Jane Austen', 'A. Editor', 'B. Editor'], '9780141439587', 4, 'read', '2024-03-05']);
+  assert.equal(b.notes, 'Line one\nsaid "hi"');
+});
+test('CSV: our export reads back', () => {
+  const src = makeBook({ title: 'L\'Étranger; "poche"', authors: ['Albert Camus'], isbn: '9782070360024', status: 'reading', language: 'fr', shelf: 'Hall', genres: ['Novel', 'Classic'], loanTo: 'Ana' });
+  const [b] = booksFromCSV(booksToCSV([src]));
+  for (const k of ['title', 'authors', 'isbn', 'status', 'language', 'shelf', 'genres', 'loanTo']) assert.deepEqual(b[k], src[k], k);
+});
+test('pasted lists: JSON inside a reply, and plain lines', () => {
+  const [a] = booksFromText('Here you go:\n```json\n{"books":[{"title":"Emma","author":"Jane Austen","language":"en","confidence":"low"}]}\n```');
+  assert.equal(a.title, 'Emma'); assert.equal(a.sure, false);
+  const l = booksFromText('1. Il Gattopardo - Tomasi di Lampedusa\n1984 by George Orwell\n9780140328721');
+  assert.deepEqual(l.map(x => x.title), ['Il Gattopardo', '1984', '']); assert.equal(l[2].isbn, '9780140328721');
+});
+test('duplicates', () => {
+  const have = [makeBook({ title: 'Emma', authors: ['Jane Austen'] })];
+  assert.ok(findDuplicate(have, { id: 'x', title: 'EMMA', authors: ['Austen'] }));
+  assert.ok(!findDuplicate(have, { id: 'x', title: 'Emma', authors: ['Kate Beaton'] }));
+});
+test('photo tiles cover the whole picture', () => {
+  for (const [w, h] of [[3600, 2700], [2700, 3600], [1200, 900], [3600, 1000]]) {
+    const t = tileBoxes(w, h);
+    assert.ok(Math.max(...t.map(b => b[0] + b[2])) >= w - 2 && Math.max(...t.map(b => b[1] + b[3])) >= h - 2 && t.length <= 9);
+  }
+});
