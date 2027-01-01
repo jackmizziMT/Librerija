@@ -11,6 +11,7 @@ import { inkFor, mainColour, bestLine, mapper } from '../js/spine.js';
 import fs from 'node:fs';
 import { APP_VERSION } from '../js/version.js';
 import { tileBoxes } from '../js/camera.js';
+import { planPack, readPack } from '../js/pack.js';
 
 test('ISBN: checks digits, converts ISBN-10, ignores other barcodes', () => {
   assert.equal(toIsbn13('978-0-14-032872-1'), '9780140328721');
@@ -118,4 +119,21 @@ test('release: the offline copy has the same version and every file', () => {
   const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
   assert.ok(sw.includes(`'library-${APP_VERSION}'`));
   for (const f of fs.readdirSync(new URL('../js', import.meta.url))) assert.ok(sw.includes(`js/${f}`), f);
+});
+test('bookcase pack: places books without touching what the owner entered', () => {
+  const text = (...b) => JSON.stringify({ app: 'home-library-pack', cases: [{ id: 'lr1', room: 'Living room', name: 'By the window', shelves: 5 }], books: b });
+  const at = (ref, title, n, x) => ({ ref, title, authors: title ? ['Morgan Housel'] : [], place: { case: 'lr1', shelf: 2, at: n }, spine: 'data:image/jpeg;base64,AA', spineShape: 0.1, ...x });
+  const mine = makeBook({ title: 'The Psychology of Money', authors: ['Morgan Housel'], rating: 5, notes: 'Gift', status: 'read', owned: false });
+  const other = makeBook({ title: 'Emma', authors: ['Jane Austen'] });
+  const pack = readPack(text(at('a', 'The Psychology of Money', 1), at('b', 'The Psychology of Money', 2), at('c', '', 3), at('d', 'Lost', 4, { place: { case: 'nowhere', shelf: 1, at: 1 } })));
+  const one = planPack([mine, other], pack);
+  assert.equal(one.updated.length, 1); assert.equal(one.added.length, 2); // a second copy and an unnamed spine
+  const u = one.updated[0];
+  assert.deepEqual([u.id, u.rating, u.notes, u.status, u.owned, u.place.at], [mine.id, 5, 'Gift', 'read', true, 1]);
+  assert.equal(mine.place, undefined); // planning changes nothing
+  // The same pack again, corrected: books move and get names, none are added.
+  const now = [u, other, ...one.added];
+  const two = planPack(now, readPack(text(at('a', 'The Psychology of Money', 2), at('b', 'The Psychology of Money', 1), at('c', 'Same as Ever', 3))));
+  assert.equal(two.added.length, 0); assert.deepEqual(two.updated.map(b => b.place.at), [2, 1, 3]); assert.equal(two.updated[2].title, 'Same as Ever');
+  assert.equal(readPack('{"app":"home-library"}'), null);
 });
